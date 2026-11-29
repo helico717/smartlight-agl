@@ -516,6 +516,7 @@ func (c *Controller) Step(ctx context.Context, event *NavigationEvent) error {
 		c.WindowFollowMeters = 0
 		if wasFrozen {
 			c.Adaptive.frozen = nil
+			c.Adaptive.speedCount = 0
 			// A different turn can appear in the same snapshot as the old
 			// turn's boundary. Resume live adaptation before handling it.
 			if !sameTurn && event != nil && event.Direction != "" {

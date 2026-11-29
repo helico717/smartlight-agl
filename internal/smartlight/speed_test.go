@@ -102,17 +102,23 @@ func TestAdaptiveDistanceClampsAndFallback(t *testing.T) {
 		t.Fatal("startup must use fixed fallback")
 	}
 	for _, tc := range []struct{ speed, meters float64 }{
-		{0, 50}, {9, 50}, {15, 83.333333333}, {30, 166.666666667}, {50, 277.777777778},
-		{60, 333.333333333}, {75, 416.666666667}, {90, 500},
-		{105, 750}, {120, 1000}, {135, 1500}, {150, 2000}, {180, 2000}, {300, 2000},
+		{0, 50}, {9.99, 50}, {10, 55.555555556}, {15, 55.555555556},
+		{20, 111.111111111}, {30, 166.666666667}, {39.99, 166.666666667}, {40, 222.222222222},
+		{50, 277.777777778}, {60, 333.333333333}, {75, 388.888888889},
+		{80, 444.444444444}, {89.99, 444.444444444}, {90, 500},
+		{90.01, 750}, {99.99, 750},
+		{100, 833.333333333}, {105, 833.333333333}, {120, 1000}, {135, 1083.333333333},
+		{150, 1250}, {180, 1500}, {239.99, 1916.666666667}, {240, 2000}, {300, 2000},
 	} {
 		value = tc.speed
-		now = now.Add(3 * time.Second)
-		if err := a.Refresh(context.Background()); err != nil {
-			t.Fatal(err)
+		for range speedSampleWindow {
+			now = now.Add(a.Interval)
+			if err := a.Refresh(context.Background()); err != nil {
+				t.Fatal(err)
+			}
 		}
 		meters, speed := a.Current()
-		if math.Abs(meters-tc.meters) > 1e-6 || speed == nil || *speed != tc.speed {
+		if math.Abs(meters-tc.meters) > 1e-6 || speed == nil || math.Abs(*speed-tc.speed) > 1e-6 {
 			t.Fatalf("speed=%v: distance=%v want=%v speed=%v", tc.speed, meters, tc.meters, speed)
 		}
 	}
@@ -139,17 +145,58 @@ func TestAdaptiveDistanceClampsAndFallback(t *testing.T) {
 	}
 }
 
+func TestAdaptiveDistanceAveragesThreeConsecutiveReads(t *testing.T) {
+	now := time.Now()
+	var reading float64
+	var readErr error
+	a := testAdaptive(speedFunc(func(context.Context) (float64, error) { return reading, readErr }), func() time.Time { return now })
+	for _, tc := range []struct {
+		reading, average, meters float64
+		err                      error
+		pause                    time.Duration
+	}{
+		{reading: 27.4, average: -1, meters: 150},
+		{reading: 36.8, average: -1, meters: 150},
+		{reading: 25.8, average: 30, meters: 166.666666667},
+		{reading: 87.4, average: 50, meters: 277.777777778},
+		{err: errors.New("unreachable"), average: -1, meters: 150},
+		{reading: 121, average: -1, meters: 150},
+		{reading: 119, average: -1, meters: 150},
+		{reading: 120, average: 120, meters: 1000},
+		{reading: math.NaN(), average: -1, meters: 150},
+		{reading: 60, average: -1, meters: 150},
+		{reading: 60, average: -1, meters: 150},
+		{reading: 30, average: -1, meters: 150, pause: a.MaxAge},
+		{reading: 30, average: -1, meters: 150},
+		{reading: 30, average: 30, meters: 166.666666667},
+		{reading: 0.1, average: -1, meters: 150, pause: a.MaxAge},
+		{reading: 256.1, average: -1, meters: 150},
+		{reading: 13.8, average: 90, meters: 500},
+	} {
+		reading, readErr = tc.reading, tc.err
+		now = now.Add(a.Interval + tc.pause)
+		if err := a.Refresh(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		meters, speed := a.Current()
+		if math.Abs(meters-tc.meters) > 1e-6 || (speed == nil) != (tc.average < 0) || (speed != nil && math.Abs(*speed-tc.average) > 1e-6) {
+			t.Fatalf("reading=%v: distance=%v speed=%v, want %v meters at average %v (-1 means unavailable)", reading, meters, speed, tc.meters, tc.average)
+		}
+	}
+}
+
 func TestAdaptiveDistanceTuning(t *testing.T) {
 	for _, tc := range []struct {
 		name                          string
 		speed, lead, min, max, meters float64
 	}{
 		{"shorter-lead", 120, 10, 50, 2000, 500},
-		{"low-speed-lead", 36, 12, 50, 2000, 120},
+		{"low-speed-lead", 36, 12, 50, 2000, 100},
 		{"longer-lead", 90, 24, 50, 2000, 600},
 		{"minimum", 30, 20, 250, 2000, 250},
-		{"maximum", 150, 20, 50, 1500, 1500},
-		{"scaled-maximum", 150, 24, 50, 2000, 2000},
+		{"maximum", 200, 20, 50, 1500, 1500},
+		{"scaled-maximum", 210, 24, 50, 2000, 2000},
+		{"scale-before-maximum", 300, 10, 50, 2000, 1250},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			now := time.Now()
@@ -158,10 +205,13 @@ func TestAdaptiveDistanceTuning(t *testing.T) {
 			if err := a.Validate(); err != nil {
 				t.Fatal(err)
 			}
-			if err := a.Refresh(context.Background()); err != nil {
-				t.Fatal(err)
+			for range speedSampleWindow {
+				if err := a.Refresh(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+				now = now.Add(a.Interval)
 			}
-			if meters, speed := a.Current(); meters != tc.meters || speed == nil || *speed != tc.speed {
+			if meters, speed := a.Current(); math.Abs(meters-tc.meters) > 1e-6 || speed == nil || math.Abs(*speed-tc.speed) > 1e-6 {
 				t.Fatalf("distance=%v speed=%v; want distance=%v speed=%v", meters, speed, tc.meters, tc.speed)
 			}
 		})
@@ -324,7 +374,8 @@ func TestAdaptiveSlowSpeedCannotDelayActivePulseCleanup(t *testing.T) {
 	started := time.Now()
 	a := testAdaptive(speedFunc(func(ctx context.Context) (float64, error) { <-ctx.Done(); return 0, ctx.Err() }), time.Now)
 	// An existing sample is about to require refreshing while a pulse is live.
-	a.valid, a.speed, a.received, a.nextRead = true, 120, started, started.Add(20*time.Millisecond)
+	a.speeds, a.speedCount = [speedSampleWindow]float64{120, 120, 120}, speedSampleWindow
+	a.received, a.nextRead = started, started.Add(20*time.Millisecond)
 	sink := &timingPulseSink{}
 	c := &Controller{Sink: sink, Hold: 150 * time.Millisecond, MaxDuration: time.Second, FollowMeters: 150, Adaptive: a, Clock: time.Now}
 	source := &NavigationSource{Client: nav, FollowMeters: 150, Adaptive: a}
@@ -351,12 +402,19 @@ func TestAdaptiveSpeedIsPausedForAppliedTurn(t *testing.T) {
 			var reads int
 			adaptive := testAdaptive(speedFunc(func(context.Context) (float64, error) {
 				reads++
-				if reads == 1 {
+				if reads <= 3 {
 					return 120, nil
 				}
-				return 36, nil
+				return 9.9, nil
 			}), controller.Clock)
 			source.Adaptive, controller.Adaptive = adaptive, adaptive
+			for i := 2; i > 0; i-- {
+				now = started.Add(-time.Duration(i) * adaptive.Interval)
+				if err := adaptive.Refresh(context.Background()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			now = started
 
 			// Drive the monitor through sample expiry, possible re-post,
 			// stage expiry, and a different turn in the same context.
@@ -407,25 +465,34 @@ func TestAdaptiveSpeedIsPausedForAppliedTurn(t *testing.T) {
 					if fields["speed_sampling_paused"] != nil || f.snapshot().count != wantPosts {
 						t.Fatalf("turn boundary retained the paused sampling or posted: fields=%v posts=%d", fields, f.snapshot().count)
 					}
-					if repeat {
-						if reads != 2 || fields["follow_distance_m"] != 200.0 {
-							t.Fatalf("opposite turn did not use live speed: reads=%d fields=%v", reads, fields)
-						}
-					} else {
+					if fields["speed_available"] != false || fields["follow_distance_m"] != 150.0 {
+						t.Fatalf("turn boundary reused speed samples: fields=%v", fields)
+					}
+					now = now.Add(adaptive.Interval)
+					if !repeat {
 						f.configure(func(f *fixture) {
 							f.stage, f.distance, f.id = "execute", 80, "next-left"
 						})
 					}
 				case 6:
-					if reads != 2 || fields["follow_distance_m"] != 200.0 || f.snapshot().count != 2 {
+					if repeat {
+						if reads != 5 || fields["speed_available"] != false || fields["follow_distance_m"] != 150.0 {
+							t.Fatalf("used speed before three post-turn reads: reads=%d fields=%v", reads, fields)
+						}
+						now = now.Add(adaptive.Interval)
+					} else if reads != 4 || fields["follow_distance_m"] != 150.0 || f.snapshot().count != 2 {
 						t.Fatalf("turn after confirmed absence did not rearm: reads=%d fields=%v posts=%d", reads, fields, f.snapshot().count)
 					}
+				case 7:
+					if reads != 6 || fields["speed_available"] != true || fields["follow_distance_m"] != 50.0 || f.snapshot().count != wantPosts {
+						t.Fatalf("opposite turn did not use three live speed reads: reads=%d fields=%v posts=%d", reads, fields, f.snapshot().count)
+					}
 				}
-				if snapshots <= 4 && (reads != 1 || fields["follow_distance_m"] != 1000.0 || fields["speed_sampling_paused"] != true) {
+				if snapshots <= 4 && (reads != 3 || fields["follow_distance_m"] != 1000.0 || fields["speed_sampling_paused"] != true) {
 					t.Fatalf("turn updated speed on round %d: reads=%d fields=%v", snapshots, reads, fields)
 				}
 			}
-			iterations := 5
+			iterations := 7
 			if !repeat {
 				iterations = 6
 			}
@@ -442,7 +509,7 @@ func TestAdaptiveSpeedIsPausedForAppliedTurn(t *testing.T) {
 func TestAdaptiveSpeedDoesNotRearmUnappliedTurnWindow(t *testing.T) {
 	now := time.Now()
 	a := testAdaptive(speedFunc(func(context.Context) (float64, error) { return 120, nil }), func() time.Time { return now })
-	a.valid, a.speed, a.received = true, 120, now
+	a.speeds, a.speedCount, a.received = [speedSampleWindow]float64{120, 120, 120}, speedSampleWindow, now
 	sink := &fakeSink{}
 	c := &Controller{Sink: sink, Hold: time.Second, MaxDuration: 5 * time.Second, Repeat: true, FollowMeters: 150, Clock: func() time.Time { return now }, Adaptive: a}
 	distance := 300.0
@@ -452,12 +519,12 @@ func TestAdaptiveSpeedDoesNotRearmUnappliedTurnWindow(t *testing.T) {
 	}
 	started := c.Started
 	now = now.Add(time.Second)
-	a.speed = 30
+	a.speeds = [speedSampleWindow]float64{30, 30, 30}
 	if err := c.Step(context.Background(), event); err != nil || sink.active || c.Started != started {
 		t.Fatalf("lower threshold failed cleanup or reset window: %v", err)
 	}
 	now = now.Add(6 * time.Second)
-	a.speed, a.received = 120, now
+	a.speeds, a.received = [speedSampleWindow]float64{120, 120, 120}, now
 	if err := c.Step(context.Background(), event); err != nil || sink.active || len(sink.starts) != 1 || c.Started != started {
 		t.Fatalf("speed oscillation rearmed exhausted follow stage: %v", err)
 	}
@@ -475,6 +542,7 @@ func TestAdaptiveFollowCLIOptionsAndDefaults(t *testing.T) {
 	}
 	for _, args := range [][]string{
 		{"--speed-uri", "http://user:pass@fixture/speed"}, {"--speed-unit", "knots"},
+		{"--follow-min-distance", "49"}, {"--follow-max-distance", "49"},
 		{"--follow-min-distance", "2001"}, {"--follow-max-distance", "2001"},
 		{"--follow-min-distance", "600", "--follow-max-distance", "500"}, {"--follow-lead-time", "NaN"},
 		{"--speed-interval", "0.5"}, {"--speed-max-age", "2"},
@@ -490,27 +558,38 @@ func TestAdaptiveCarPlayCLIDistanceBoundaries(t *testing.T) {
 	for _, tc := range []struct {
 		name          string
 		speed, meters float64
-	}{{"36-kph", 36, 200}, {"90-kph", 90, 500}, {"120-kph", 120, 1000}, {"150-kph", 150, 2000}, {"180-kph", 180, 2000}} {
+	}{
+		{"36-kph", 36, 166.666666667}, {"90-kph", 90, 500}, {"90.5-kph", 90.5, 750},
+		{"120-kph", 120, 1000}, {"155-kph", 155, 1250}, {"240-kph", 240, 2000},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			for _, boundary := range []struct {
 				name     string
 				offset   float64
 				wantPost int
-			}{{"at-threshold", 0, 1}, {"above-threshold", 1, 0}} {
+			}{{"at-or-below-threshold", 0, 1}, {"above-threshold", 1, 0}} {
 				t.Run(boundary.name, func(t *testing.T) {
+					t.Parallel()
 					f := newFixture(t)
-					f.configure(func(f *fixture) { f.stage, f.distance = "follow", tc.meters+boundary.offset })
+					f.configure(func(f *fixture) { f.stage, f.distance = "follow", math.Floor(tc.meters)+boundary.offset })
+					var reads atomic.Int32
 					speed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-						_ = json.NewEncoder(w).Encode(Object{"data": Object{"type": "velocityPrimary", "currentValue": tc.speed, "unit": "km/h"}})
+						reading := tc.speed - 3
+						if reads.Add(1) == 3 {
+							reading = tc.speed + 6
+						}
+						_ = json.NewEncoder(w).Encode(Object{"data": Object{"type": "velocityPrimary", "currentValue": reading, "unit": "km/h"}})
 					}))
 					defer speed.Close()
+					speed.Config.SetKeepAlivesEnabled(false)
 					var out, stderr bytes.Buffer
-					args := []string{"carplay", "--base", f.server.URL + "/smartlight/", "--nav-base", f.server.URL + "/simplenavigation/", "--speed-uri", speed.URL + "/speed", "--iterations", "1", "--state-dir", t.TempDir(), "--apply"}
+					args := []string{"carplay", "--base", f.server.URL + "/smartlight/", "--nav-base", f.server.URL + "/simplenavigation/", "--speed-uri", speed.URL + "/speed", "--speed-interval", "1", "--interval", "1", "--iterations", "3", "--state-dir", t.TempDir(), "--apply"}
 					if code := Run(context.Background(), args, &out, &stderr); code != 0 {
 						t.Fatalf("code=%d %s %s", code, &out, &stderr)
 					}
-					if f.snapshot().count != boundary.wantPost {
-						t.Fatalf("posts=%d want=%d log=%s", f.snapshot().count, boundary.wantPost, &out)
+					if f.snapshot().count != boundary.wantPost || reads.Load() != 3 {
+						t.Fatalf("posts=%d want=%d speed reads=%d log=%s", f.snapshot().count, boundary.wantPost, reads.Load(), &out)
 					}
 					var snapshots int
 					decoder := json.NewDecoder(&out)
@@ -525,13 +604,20 @@ func TestAdaptiveCarPlayCLIDistanceBoundaries(t *testing.T) {
 						}
 						if fields["event"] == "carplay_snapshot" {
 							snapshots++
-							if fields["follow_distance_m"] != tc.meters || fields["speed_available"] != true {
+							if snapshots < 3 {
+								if fields["speed_available"] != false || fields["follow_distance_m"] != 150.0 {
+									t.Fatalf("expected fallback before three samples: %v", fields)
+								}
+								continue
+							}
+							meters, ok := fields["follow_distance_m"].(float64)
+							if !ok || math.Abs(meters-tc.meters) > 1e-6 || fields["speed_available"] != true || fields["speed_kph"] != tc.speed {
 								t.Fatalf("unexpected threshold in snapshot: %v", fields)
 							}
 						}
 					}
-					if snapshots != 1 {
-						t.Fatalf("snapshots=%d want=1", snapshots)
+					if snapshots != 3 {
+						t.Fatalf("snapshots=%d want=3", snapshots)
 					}
 					f.assertBaseline(t)
 				})
@@ -551,19 +637,18 @@ func TestAdaptiveCarPlayCLIHighSpeedLowSpeedAndFallback(t *testing.T) {
 		{"missing-unit-fallback", `{"data":{"type":"velocityPrimary","currentValue":120}}`, false},
 		{"invalid-fallback", `{"data":{"type":"velocityPrimary","currentValue":-1,"unit":"km/h"}}`, false}} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
 			f := newFixture(t)
 			f.configure(func(f *fixture) { f.stage, f.distance = "follow", json.Number("300") })
-			var reads atomic.Int32
 			speed := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method != http.MethodGet || r.Header.Get("Authorization") != "" {
 					t.Error("unexpected mutation or inherited credential")
 				}
-				reads.Add(1)
 				_, _ = io.WriteString(w, tc.body)
 			}))
 			defer speed.Close()
 			var out, stderr bytes.Buffer
-			args := []string{"carplay", "--base", f.server.URL + "/smartlight/", "--nav-base", f.server.URL + "/simplenavigation/", "--speed-uri", speed.URL + "/speed", "--iterations", "1", "--state-dir", t.TempDir(), "--apply"}
+			args := []string{"carplay", "--base", f.server.URL + "/smartlight/", "--nav-base", f.server.URL + "/simplenavigation/", "--speed-uri", speed.URL + "/speed", "--speed-interval", "1", "--interval", "1", "--iterations", "3", "--state-dir", t.TempDir(), "--apply"}
 			if code := Run(context.Background(), args, &out, &stderr); code != 0 {
 				t.Fatalf("code=%d %s %s", code, &out, &stderr)
 			}
@@ -571,8 +656,9 @@ func TestAdaptiveCarPlayCLIHighSpeedLowSpeedAndFallback(t *testing.T) {
 			if tc.wantPost {
 				want = 1
 			}
-			if f.snapshot().count != want || reads.Load() != 1 || !strings.Contains(out.String(), "follow_distance_m") {
-				t.Fatalf("posts=%d speed reads=%d log=%s", f.snapshot().count, reads.Load(), &out)
+			samples := strings.Count(out.String(), `"event":"adaptive_follow"`)
+			if f.snapshot().count != want || samples != 3 || !strings.Contains(out.String(), "follow_distance_m") {
+				t.Fatalf("posts=%d speed samples=%d log=%s", f.snapshot().count, samples, &out)
 			}
 			if strings.HasPrefix(tc.name, "viwi-") && !strings.Contains(out.String(), `"speed_available":true`) {
 				t.Fatalf("VIWI response unexpectedly fell back: %s", &out)

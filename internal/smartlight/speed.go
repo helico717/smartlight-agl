@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/url"
 	"strings"
@@ -15,6 +16,7 @@ const (
 	defaultFollowLead = 20
 	defaultFollowMin  = 50
 	defaultFollowMax  = 2000
+	speedSampleWindow = 3
 )
 
 // SpeedSource reads an explicit URI or discovers Displayspeed from a VIWI tree.
@@ -296,8 +298,8 @@ type followSample struct {
 	speed  *float64
 }
 
-// AdaptiveFollow is confined to the single monitor goroutine. Failed reads
-// invalidate the last sample immediately; an old high speed is never reused.
+// AdaptiveFollow averages consecutive speed reads in the monitor goroutine.
+// Failed reads invalidate the whole window immediately.
 type AdaptiveFollow struct {
 	Source                          SpeedReader
 	Fallback, LeadSeconds, Min, Max float64
@@ -305,8 +307,8 @@ type AdaptiveFollow struct {
 	Clock                           func() time.Time
 	Log                             Logger
 	nextRead, received              time.Time
-	speed                           float64
-	valid                           bool
+	speeds                          [speedSampleWindow]float64
+	speedCount                      int
 	frozen                          *followSample
 }
 
@@ -315,6 +317,11 @@ func (a *AdaptiveFollow) now() time.Time {
 		return a.Clock()
 	}
 	return time.Now()
+}
+
+func (a *AdaptiveFollow) speedFresh(now time.Time) bool {
+	age := now.Sub(a.received)
+	return age >= 0 && age < a.MaxAge
 }
 
 func (a *AdaptiveFollow) Refresh(ctx context.Context) error {
@@ -333,12 +340,17 @@ func (a *AdaptiveFollow) Refresh(ctx context.Context) error {
 	now := a.now()
 	// Measure the minimum read interval from completion, not request start.
 	a.nextRead = now.Add(a.Interval)
-	a.valid = false
 	if err == nil && !finiteRange(speed, 0, 300) {
 		err = errors.New("speed reader returned an invalid km/h value")
 	}
+	if err != nil || !a.speedFresh(now) {
+		a.speedCount = 0
+	}
 	if err == nil {
-		a.speed, a.received, a.valid = speed, now, true
+		copy(a.speeds[:], a.speeds[1:])
+		a.speeds[len(a.speeds)-1] = speed
+		a.speedCount = min(a.speedCount+1, len(a.speeds))
+		a.received = now
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()
@@ -357,38 +369,43 @@ func (a *AdaptiveFollow) Refresh(ctx context.Context) error {
 	return nil // Optional speed failure never stops navigation or cleanup.
 }
 
-// defaultFollowDistance uses the 20-second rule through 90 km/h, then
-// interpolates between 90/500, 120/1000 and 150/2000 (km/h and meters).
+// defaultFollowDistance selects the lead time before rounding to the speed band.
 // Current applies the configured lead-time scale and distance limits.
 func defaultFollowDistance(speedKPH float64) float64 {
-	switch {
-	case speedKPH <= 90:
-		return speedKPH / 3.6 * defaultFollowLead
-	case speedKPH <= 120:
-		return 500 + (speedKPH-90)/30*500
-	case speedKPH < 150:
-		return 1000 + (speedKPH-120)/30*1000
-	default:
-		return defaultFollowMax
+	const (
+		speedStepKPH         = 10
+		lowSpeedLimitKPH     = 90
+		defaultHighSpeedLead = 30
+	)
+	leadSeconds := float64(defaultFollowLead)
+	// Averaging decimal readings can leave a boundary one float away.
+	if speedKPH > math.Nextafter(lowSpeedLimitKPH, math.Inf(1)) {
+		leadSeconds = defaultHighSpeedLead
 	}
+	bandSpeedKPH := math.Floor(math.Nextafter(speedKPH, math.Inf(1))/speedStepKPH) * speedStepKPH
+	return bandSpeedKPH * leadSeconds / 3.6
 }
 
 func (a *AdaptiveFollow) Current() (meters float64, speed *float64) {
 	if a.frozen != nil {
 		return a.frozen.meters, a.frozen.speed
 	}
-	if a.Fallback == 0 || !a.valid || a.now().Before(a.received) || a.now().Sub(a.received) >= a.MaxAge {
+	if a.Fallback == 0 || a.speedCount < len(a.speeds) || !a.speedFresh(a.now()) {
 		return a.Fallback, nil
 	}
-	v := a.speed
-	meters = defaultFollowDistance(v) * (a.LeadSeconds / defaultFollowLead)
+	var sum float64
+	for _, speed := range a.speeds {
+		sum += speed
+	}
+	averageKPH := sum / float64(len(a.speeds))
+	meters = defaultFollowDistance(averageKPH) * (a.LeadSeconds / defaultFollowLead)
 	if meters < a.Min {
 		meters = a.Min
 	}
 	if meters > a.Max {
 		meters = a.Max
 	}
-	return meters, &v
+	return meters, &averageKPH
 }
 
 func (a *AdaptiveFollow) Fields() Object {
@@ -404,8 +421,8 @@ func (a *AdaptiveFollow) Fields() Object {
 }
 
 func (a *AdaptiveFollow) Validate() error {
-	if a.Source == nil || !finiteRange(a.Fallback, 0, 1000) || !finiteRange(a.LeadSeconds, 1, 30) || !finiteRange(a.Min, 1, defaultFollowMax) || !finiteRange(a.Max, a.Min, defaultFollowMax) || a.Interval < time.Second || a.MaxAge < a.Interval+a.Timeout || a.Timeout < 100*time.Millisecond {
-		return fmt.Errorf("invalid adaptive follow configuration: fallback 0..1000m, lead 1..30s, distance 1..2000m, interval >=1s, and max-age >= interval+timeout")
+	if a.Source == nil || !finiteRange(a.Fallback, 0, 1000) || !finiteRange(a.LeadSeconds, 1, 30) || !finiteRange(a.Min, defaultFollowMin, defaultFollowMax) || !finiteRange(a.Max, a.Min, defaultFollowMax) || a.Interval < time.Second || a.MaxAge < a.Interval+a.Timeout || a.Timeout < 100*time.Millisecond {
+		return fmt.Errorf("invalid adaptive follow configuration: fallback 0..1000m, lead 1..30s, distance %d..%dm, interval >=1s, and max-age >= interval+timeout", defaultFollowMin, defaultFollowMax)
 	}
 	return nil
 }

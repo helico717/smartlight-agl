@@ -144,7 +144,7 @@ are not hard-coded.
 ### Default trigger policy
 
 - Trigger during `execute`, or during `follow` with a valid remaining distance at or below the current threshold.
-- **Speed adaptation is enabled by default.** The first `follow` prompt uses a **20-second** lead through **90 km/h**, with a 50-meter minimum. The threshold is **1 kilometer at 120 km/h** and **2 kilometers at ≥150 km/h**. If speed is unavailable, the threshold is **150 meters**.
+- **Speed adaptation is enabled by default.** The first `follow` prompt uses **20 seconds** through **90 km/h** and **30 seconds** above it. Distance uses **10 km/h** bands and stays within **50–2000 meters**. If speed is unavailable, the threshold is **150 meters**.
 - When SmartLight accepts the first request, keep the trigger threshold and pause speed reads until navigation confirms the turn has ended. SmartLight controls playback timing.
 - Normalize `m/km/mi/yd/ft`. Do not guess turns from straight/unknown directions or invalid distances.
 - Open a 15-second request window when `follow` first meets the distance threshold and another when `execute` first begins. Stage regressions and element ID refreshes preserve the original deadlines.
@@ -173,22 +173,41 @@ It is not a server TTL. Network and cleanup confirmation affect timing, and queu
 
 ### Default speed adaptation
 
-| Current speed | Default follow threshold |
+| Average speed over the last three valid reads | Default follow threshold |
 |---|---|
-| 0–9 km/h | 50 meters (minimum) |
-| 15 km/h | About 83 meters |
-| 30 km/h | About 167 meters |
-| 50 km/h | About 278 meters |
-| 60 km/h | About 333 meters |
+| 0 to under 10 km/h | 50 meters (minimum) |
+| 10 to under 20 km/h | About 55.6 meters |
+| 20 to under 30 km/h | About 111.1 meters |
+| 30 to under 40 km/h | About 166.7 meters |
+| 40 to under 50 km/h | About 222.2 meters |
+| 50 to under 60 km/h | About 277.8 meters |
+| 60 to under 70 km/h | About 333.3 meters |
+| 70 to under 80 km/h | About 388.9 meters |
+| 80 to under 90 km/h | About 444.4 meters |
 | 90 km/h | 500 meters |
-| 120 km/h | 1 kilometer |
-| ≥150 km/h | 2 kilometers (maximum) |
+| Above 90 to under 100 km/h | 750 meters |
+| 100 to under 110 km/h | About 833.3 meters |
+| 110 to under 120 km/h | About 916.7 meters |
+| 120 to under 130 km/h | 1000 meters |
+| 130 to under 140 km/h | About 1083.3 meters |
+| 140 to under 150 km/h | About 1166.7 meters |
+| 150 to under 160 km/h | 1250 meters |
+| 160 to under 170 km/h | About 1333.3 meters |
+| 170 to under 180 km/h | About 1416.7 meters |
+| 180 to under 190 km/h | 1500 meters |
+| 190 to under 200 km/h | About 1583.3 meters |
+| 200 to under 210 km/h | About 1666.7 meters |
+| 210 to under 220 km/h | 1750 meters |
+| 220 to under 230 km/h | About 1833.3 meters |
+| 230 to under 240 km/h | About 1916.7 meters |
+| ≥240 km/h | 2000 meters (maximum) |
 
-Through 90 km/h, use `speed(km/h) / 3.6 * 20 seconds`, with a 50-meter minimum.
-From 90 to 150 km/h, interpolate linearly between adjacent speed points in the table.
-At 150 km/h and above, use 2000 meters. `--follow-lead-time` sets the lead time
-through 90 km/h and scales the higher-speed distances by `value / 20`.
-`--follow-min-distance` and `--follow-max-distance` then bound the result.
+Take the arithmetic mean of the last three consecutive valid speed reads. Use
+20 seconds for an average of 90 km/h or less and 30 seconds above 90 km/h. Round
+the average down to a multiple of 10 km/h, then calculate
+`band speed(km/h) / 3.6 * lead seconds` and limit it to 50–2000 meters.
+`--follow-lead-time` sets the low-speed lead time. Above 90 km/h, use 1.5 times
+that value. `--follow-min-distance` and `--follow-max-distance` narrow the range.
 
 This is a tunable project policy, not an OEM rule or road-type detector. The same
 speed produces the same threshold regardless of road classification.
@@ -219,21 +238,22 @@ Default `auto` works for this vehicle; explicit `--speed-unit km/h` also matches
 `kmPerHour`. `mph` and `m/s` are also supported and must match the confirmed unit.
 Use `--speed-auth-file` for separate speed credentials; lighting
 and navigation credentials are not inherited. `adaptive_follow` and `carplay_snapshot`
-logs expose `speed_available`, `speed_kph`, and `follow_distance_m`. During a
+logs expose `speed_available`, the unrounded average `speed_kph`, and `follow_distance_m`. During a
 turn with an accepted request, `speed_sampling_paused` marks the retained values.
 
 | Flag | Default | Meaning |
 |---|---|---|
 | `--speed-base` | The `::99:8080` entry above | Service tree when `--speed-uri` is absent |
 | `--speed-unit` | `auto` | Read response unit or specify a confirmed unit |
-| `--follow-lead-time` | 20 seconds | Lead time through 90 km/h, range 1–30 seconds, with proportional scaling at higher speeds |
-| `--follow-min-distance` / `--follow-max-distance` | 50 / 2000 meters | Adaptive limits, range 1–2000 meters |
+| `--follow-lead-time` | 20 seconds | Lead time through 90 km/h, range 1–30 seconds. Above 90 km/h, use 1.5 times this value |
+| `--follow-min-distance` / `--follow-max-distance` | 50 / 2000 meters | Adaptive limits, range 50–2000 meters |
 | `--speed-interval` | 2 seconds | Minimum wait after a speed read completes; at least 1 second |
 | `--speed-timeout` | 1 second | Total speed read/discovery budget including GET retries |
 | `--speed-max-age` | 5 seconds | Local receipt-age limit; at least interval+timeout |
 
-Failed reads invalidate the old speed immediately and fall back. Freshness uses
-local receipt time and **does not prove the upstream sensor is still updating**.
+Use the fixed distance until three valid reads are available at startup, after a
+failed read or expiration, and after sampling resumes. Freshness uses the local
+receipt time of the latest read and **does not prove the upstream sensor is still updating**.
 Before a request succeeds, speed sets the follow eligibility threshold. The
 completion-check cadence applies within each stage's request window.
 
