@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Continue polling when a maneuver is removed or replaced during a rapid turn
+  direction change. Skip snapshots with missing or unsupported stages.
+
 - Keep repeat-mode CarPlay requests while their exact queue item remains present,
   avoiding three-second revoke/recreate interruptions during execute and across
   follow-to-execute. Replace only after service-side removal; retain one-shot

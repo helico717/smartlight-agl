@@ -2,7 +2,11 @@ package smartlight
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"reflect"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -213,6 +217,80 @@ func TestRepeatStillCleansOnConfirmedNavigationBoundary(t *testing.T) {
 			writes := f.snapshot().writes
 			if len(writes) < 2 || writes[1] != "DELETE /smartlight/queuedpurposes/created-1" {
 				t.Fatalf("boundary failed to clean the old request: %v", writes)
+			}
+		})
+	}
+}
+
+func TestRapidDirectionChange(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		oneShot      bool
+		changeOnRead int32
+		status       int
+	}{
+		{name: "same-uri-during-hold", oneShot: true},
+		{name: "not-found-during-poll", changeOnRead: 3, status: http.StatusNotFound},
+		{name: "gone-during-poll", oneShot: true, changeOnRead: 3, status: http.StatusGone},
+		{name: "replacement-during-poll", changeOnRead: 3, status: http.StatusOK},
+		{name: "gone-before-left-post", oneShot: true, changeOnRead: 2, status: http.StatusGone},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFixture(t)
+			now := time.Now()
+			c, source, _ := repeatController(t, f, func() time.Time { return now })
+			c.Repeat = !tc.oneShot
+			turnRight := func(id string) {
+				f.configure(func(f *fixture) { f.direction, f.id = 192, id })
+			}
+			var reads atomic.Int32
+			nav := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path == "/simplenavigation/maneuvers/current" && reads.Add(1) == tc.changeOnRead {
+					turnRight("right")
+					if tc.status != http.StatusOK {
+						w.WriteHeader(tc.status)
+						return
+					}
+				}
+				f.serve(w, r)
+			}))
+			defer nav.Close()
+			client, err := NewClient(nav.URL+"/simplenavigation/", "", "", time.Second, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			source.Client = client
+			var directions []string
+			log := func(event string, fields Object) {
+				if event == "carplay_snapshot" {
+					directions = append(directions, str(fields["direction"]))
+					if len(directions) == 1 && tc.changeOnRead == 0 {
+						turnRight("current")
+					}
+					now = now.Add(time.Second)
+				}
+			}
+			iterations := 2
+			if tc.changeOnRead == 3 {
+				iterations++
+			}
+			if err := RunMonitor(context.Background(), source, c, iterations, 0, log); err != nil {
+				t.Fatal(err)
+			}
+			wantWrites := []string{"POST /smartlight/queuedpurposes/created-1", "DELETE /smartlight/queuedpurposes/created-1"}
+			wantPurposes := []string{"/smartlight/purposes/right"}
+			if tc.changeOnRead != 2 {
+				wantWrites = append(wantWrites, "POST /smartlight/queuedpurposes/created-2", "DELETE /smartlight/queuedpurposes/created-2")
+				wantPurposes = append([]string{"/smartlight/purposes/left"}, wantPurposes...)
+			}
+			snapshot := f.snapshot()
+			var purposes []string
+			for _, body := range snapshot.bodies {
+				purposes = append(purposes, str(body["purpose"]))
+			}
+			if !reflect.DeepEqual(directions, []string{"left", "right"}) ||
+				!reflect.DeepEqual(snapshot.writes, wantWrites) || !reflect.DeepEqual(purposes, wantPurposes) {
+				t.Fatalf("directions=%v writes=%v purposes=%v", directions, snapshot.writes, purposes)
 			}
 		})
 	}

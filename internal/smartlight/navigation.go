@@ -105,30 +105,34 @@ func activeContext(row Object) bool {
 
 func (s *NavigationSource) event(row Object, contextURI, maneuverURI string) (*NavigationEvent, error) {
 	uri, err := s.Client.Element(row, "maneuvers")
-	if err != nil || uri != maneuverURI {
-		return nil, errors.New("maneuver identity changed")
+	if err != nil {
+		return nil, fmt.Errorf("invalid maneuver URI: %w", err)
+	}
+	if uri != maneuverURI {
+		return nil, fmt.Errorf("%w: maneuver identity changed", ErrSnapshotChanged)
 	}
 	id := str(row["id"])
 	if id == "" {
 		return nil, errors.New("current maneuver requires id")
 	}
-	stage := str(row["stage"])
-	if !contains([]string{"follow", "prepare", "instruction", "execute"}, stage) {
-		return nil, errors.New("stage must be a simplenavigation string")
+	stage, stageIsString := row["stage"].(string)
+	if !stageIsString || !contains([]string{"follow", "prepare", "instruction", "execute"}, stage) {
+		return nil, fmt.Errorf("%w: missing or unsupported maneuver stage", ErrSnapshotChanged)
+	}
+	var distance *float64
+	if value := row["distance"]; value != nil {
+		meters, err := DistanceMeters(value, row["distanceUnit"])
+		if err != nil {
+			return nil, err
+		}
+		distance = &meters
 	}
 	m, mok := integer(row["mainType"])
 	d, dok := integer(row["directionType"])
 	if !mok || !dok {
 		return nil, errors.New("mainType/directionType require nonnegative integer platform values")
 	}
-	e := &NavigationEvent{ContextURI: contextURI, ManeuverURI: maneuverURI, ID: id, Direction: TurnDirection(row["mainType"], row["directionType"]), Stage: stage, MainType: m, DirectionType: d}
-	if value, present := row["distance"]; present && value != nil {
-		meters, err := DistanceMeters(value, row["distanceUnit"])
-		if err != nil {
-			return nil, err
-		}
-		e.Distance = &meters
-	}
+	e := &NavigationEvent{ContextURI: contextURI, ManeuverURI: maneuverURI, ID: id, Direction: TurnDirection(row["mainType"], row["directionType"]), Stage: stage, MainType: m, DirectionType: d, Distance: distance}
 	if stage == "follow" && e.Distance == nil {
 		return nil, errors.New("follow stage requires distance and unit")
 	}
@@ -136,7 +140,13 @@ func (s *NavigationSource) event(row Object, contextURI, maneuverURI string) (*N
 }
 
 func (s *NavigationSource) readElement(ctx context.Context, uri, resource string) (Object, error) {
-	v, err := s.Client.Request(ctx, http.MethodGet, uri, nil, false, nil)
+	v, err := s.Client.Request(ctx, http.MethodGet, uri, nil, false, func(status int, _ string) error {
+		// A route update can remove a referenced element between GETs.
+		if status == http.StatusNotFound || status == http.StatusGone {
+			return fmt.Errorf("%w: %s element returned HTTP %d", ErrSnapshotChanged, resource, status)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -407,6 +417,9 @@ func (s *NavigationSink) Start(ctx context.Context, event *NavigationEvent) (boo
 	s.Manager.BeforePost = func(ctx context.Context) (bool, error) {
 		var err error
 		sample, err = s.Source.recheckTurn(ctx, event)
+		if errors.Is(err, ErrSnapshotChanged) {
+			s.Manager.Client.Log("skipped", Object{"reason": "navigation_changed_during_preflight", "detail": err.Error()})
+		}
 		return sample != nil, err
 	}
 	ok, err := s.Manager.Start(ctx, Selector{Direction: event.Direction}, filepath.Join(s.Directory.Path, "carplay-"+id+".json"))
@@ -585,7 +598,6 @@ func (c *Controller) Step(ctx context.Context, event *NavigationEvent) error {
 			return nil
 		}
 	}
-	c.Fired = true
 	// Bound preflight and rechecks. An already-sent POST finishes independently
 	// so an accepted request can be tracked until navigation ends.
 	startCtx, cancel := context.WithTimeout(ctx, windowEnd.Sub(c.Clock()))
@@ -599,9 +611,14 @@ func (c *Controller) Step(ctx context.Context, event *NavigationEvent) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
+	if errors.Is(err, ErrSnapshotChanged) {
+		// Preflight skipped the POST. Retry on a later poll in the same window.
+		return nil
+	}
 	if err != nil && !windowExpired {
 		return err
 	}
+	c.Fired = true
 	if started && c.Repeat {
 		c.NextCheck = c.Clock().Add(c.Hold)
 	} else if started || !windowExpired {
@@ -643,7 +660,11 @@ func RunMonitor(ctx context.Context, source *NavigationSource, controller *Contr
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			if pollExpired || errors.Is(e, context.DeadlineExceeded) || errors.Is(e, ErrSnapshotChanged) || (!deadline.IsZero() && !controller.Clock().Before(deadline)) {
+			snapshotChanged := errors.Is(e, ErrSnapshotChanged)
+			if snapshotChanged {
+				log("skipped", Object{"reason": "navigation_snapshot_changed", "detail": e.Error()})
+			}
+			if pollExpired || errors.Is(e, context.DeadlineExceeded) || snapshotChanged || (!deadline.IsZero() && !controller.Clock().Before(deadline)) {
 				if e = cleanup(); e != nil {
 					return e
 				}
