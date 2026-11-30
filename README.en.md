@@ -343,3 +343,11 @@ toolchain. They use local mock services; cross-compilation and passing tests do 
 
 Project-authored code uses [MIT](LICENSE). Release packages include third-party notices
 and source hashes from the actual build toolchain. See [third-party notices](THIRD_PARTY_NOTICES.md).
+
+## Support
+
+Tinkering with the head unit is fun. It also takes time, effort, mobile data, and plenty of AI tokens.
+
+If this project has helped you, consider chipping in so I can keep tinkering. Thanks :)
+
+[Support me on Afdian](https://ifdian.net/a/NULLYing)
