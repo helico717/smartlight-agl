@@ -61,14 +61,18 @@ Speed adaptation is enabled by default but can be disabled with
 `--adaptive-follow=false`. A read-only VIWI tree discovers Displayspeed links on
 the configured origin, or an explicit speed URI bypasses discovery. Only the
 unambiguous velocityPrimary.currentValue is accepted, with response/configured
-units normalized to km/h. The default distance curve uses speed/3.6*20s through
-90 km/h, then linearly interpolates 90/500, 120/1000 and 150/2000
-(km/h and meters). Speeds at or above 150 km/h use 2000m. Follow-lead-time scales
-the curve by value/20 before applying the configured limits (default 50..2000m,
-supported 1..2000m). Invalid/unavailable/stale samples fall back to the fixed follow-distance. Reads
-are rate-limited and bounded by the speed budget and the caller's deadline.
+units normalized to km/h. The distance uses the arithmetic mean of the last
+three consecutive valid reads. The average selects the default lead time of
+20 seconds through 90 km/h and 30 seconds above 90 km/h. Round the average down
+to a multiple of 10 km/h, then calculate `band speed / 3.6 * lead seconds`.
+`--follow-lead-time` scales both lead times by `value / 20`. The result is
+clamped to the configured limits within 50–2000 meters.
+A failed read or a gap at least as long as `--speed-max-age`
+resets the sample window. Until three samples are available, the threshold uses
+the fixed follow-distance. Reads are rate-limited and bounded by the speed budget
+and the caller's deadline.
 Speed credentials are independent of navigation and lighting credentials.
 The first accepted POST freezes the threshold from its final recheck. Polling
 and replacement preflight use the frozen sample through stage expiry and
-one-shot cleanup. Confirmed navigation boundaries resume speed sampling.
+one-shot cleanup. Confirmed navigation boundaries resume speed sampling with an empty window.
 Speed fluctuations during skipped or failed attempts preserve the turn budget.

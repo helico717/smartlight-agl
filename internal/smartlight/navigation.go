@@ -105,8 +105,11 @@ func activeContext(row Object) bool {
 
 func (s *NavigationSource) event(row Object, contextURI, maneuverURI string) (*NavigationEvent, error) {
 	uri, err := s.Client.Element(row, "maneuvers")
-	if err != nil || uri != maneuverURI {
-		return nil, errors.New("maneuver identity changed")
+	if err != nil {
+		return nil, fmt.Errorf("invalid maneuver URI: %w", err)
+	}
+	if uri != maneuverURI {
+		return nil, fmt.Errorf("%w: maneuver identity changed", ErrSnapshotChanged)
 	}
 	id := str(row["id"])
 	if id == "" {
@@ -153,7 +156,13 @@ func (s *NavigationSource) event(row Object, contextURI, maneuverURI string) (*N
 }
 
 func (s *NavigationSource) readElement(ctx context.Context, uri, resource string) (Object, error) {
-	v, err := s.Client.Request(ctx, http.MethodGet, uri, nil, false, nil)
+	v, err := s.Client.Request(ctx, http.MethodGet, uri, nil, false, func(status int, _ string) error {
+		// A route update can remove a referenced element between GETs.
+		if status == http.StatusNotFound || status == http.StatusGone {
+			return fmt.Errorf("%w: %s element returned HTTP %d", ErrSnapshotChanged, resource, status)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -536,6 +545,7 @@ func (c *Controller) Step(ctx context.Context, event *NavigationEvent) error {
 		c.WindowFollowMeters = 0
 		if wasFrozen {
 			c.Adaptive.frozen = nil
+			c.Adaptive.speedCount = 0
 			// A different turn can appear in the same snapshot as the old
 			// turn's boundary. Resume live adaptation before handling it.
 			if !sameTurn && event != nil && event.Direction != "" {

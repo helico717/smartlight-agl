@@ -7,6 +7,8 @@
   stages or an unusable distance when inference is needed. Polling and the final
   check before a lighting request can retry on the next cycle. This also applies
   to CarLife sessions reported as `appleCarPlay`.
+- Continue polling when a maneuver is removed or replaced during a rapid turn
+  direction change.
 - Keep repeat-mode CarPlay requests while their exact queue item remains present,
   avoiding three-second revoke/recreate interruptions during execute and across
   follow-to-execute. Replace only after service-side removal; retain one-shot

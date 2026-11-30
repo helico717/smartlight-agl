@@ -111,19 +111,30 @@ func TestUnusableStageSnapshotIsTransient(t *testing.T) {
 	}
 }
 
-// A provided stage keeps its published meaning; the fallback never overrides it.
-func TestProvidedStageIsNotDerived(t *testing.T) {
+func TestProvidedStageIsUsedRegardlessOfDistance(t *testing.T) {
 	source := newStageSource(t)
-	row := stageRow(10.0, "m")
-	row["stage"] = "prepare"
-	event, err := source.event(row,
-		"http://[fd53:7cb8:383:3::73]:49520/simplenavigation/drivingContexts/c",
-		"http://[fd53:7cb8:383:3::73]:49520/simplenavigation/maneuvers/m")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if event.Stage != "prepare" {
-		t.Fatalf("stage=%q; want prepare", event.Stage)
+	for _, tc := range []struct {
+		stage    string
+		distance float64
+	}{
+		{"execute", 1200},
+		{"follow", 10},
+		{"prepare", 10},
+		{"instruction", 10},
+	} {
+		t.Run(tc.stage, func(t *testing.T) {
+			row := stageRow(tc.distance, "m")
+			row["stage"] = tc.stage
+			event, err := source.event(row,
+				"http://[fd53:7cb8:383:3::73]:49520/simplenavigation/drivingContexts/c",
+				"http://[fd53:7cb8:383:3::73]:49520/simplenavigation/maneuvers/m")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if event.Stage != tc.stage {
+				t.Fatalf("stage=%q; want %q", event.Stage, tc.stage)
+			}
+		})
 	}
 }
 
