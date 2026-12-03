@@ -1,6 +1,8 @@
-# Go CarPlay导航联动
+> **한국어 번역본** (원본 문서: [carplay.zh.md](carplay.zh.md))
 
-读取已有simplenavigation结构化数据，不抓屏、不解析iAP2、不改手机App。
+# Go CarPlay 내비게이션 연동
+
+기존 `simplenavigation` 구조화 데이터를 읽으며, 화면을 캡처하거나 iAP2를 파싱하지 않고 스마트폰 앱도 수정하지 않습니다.
 
 ```sh
 HOST='http://[fd53:7cb8:383:3::73]:49520'
@@ -9,61 +11,59 @@ REGISTRY='http://[::1]:80'
 ./smartlight-agl carplay --base "$BASE" --nav-registry "$REGISTRY" --iterations 10
 ./smartlight-agl carplay --base "$BASE" --nav-registry "$REGISTRY" --apply \
   --interval 2 --hold 3 --max-duration 15 --state-dir /tmp/smartlight-carplay
-# 或采用已确认的service URI，和registry必须二选一
+# 또는 확인된 service URI를 직접 사용 (registry와 둘 중 하나만 필수 선택)
 NAV_BASE='http://HEADUNIT_HOST:NAV_PORT/simplenavigation/'
 sh carplay_light.sh --base "$BASE" --nav-base "$NAV_BASE" --iterations 10
 ```
 
-> **建议使用 `--interval 2 --hold 3`，也是 CarPlay 命令和开机脚本的默认配置。**
-> 如果 `--interval` 小于 2 秒，或 `--hold` 小于 3 秒，可能导致屏幕闪屏。
-> 较小的值仍可用于本地模拟调试，不建议用于实车联动。
+> **`--interval 2 --hold 3` 사용을 권장하며, 이는 CarPlay 명령 및 부팅 스크립트의 기본 설정이기도 합니다.**
+> `--interval`이 2초 미만이거나 `--hold`가 3초 미만이면 화면이 깜빡일 수 있습니다.
+> 더 작은 값은 로컬 시뮬레이션 디버깅에만 사용할 수 있으며, 실차 연동에는 권장하지 않습니다.
 
-来源：active appleCarPlay context→nextManeuver真实uri→当前元素→重读context确认引用。
-POST前重读当前机动，核对同上下文active、派生方向相同且eligible；允许同转弯id刷新。
-读完机动后再次确认context与引用；期间停止、空引用或引用变化则跳过本次POST。
-可恢复的快照变化仍按`--interval`等待，避免导航初始化或重算期间高频轮询。
+데이터 출처: 활성 `appleCarPlay` context → `nextManeuver` 실제 uri → 현재 요소 → context 재조회로 참조 확인.
+POST 전 현재 기동(maneuver)을 다시 읽어 동일 컨텍스트 활성 상태, 파생 방향 일치, 적격(eligible) 여부를 확인하며, 동일 회전 ID 갱신은 허용합니다.
+기동 정보를 읽은 뒤 context와 참조를 다시 확인하고, 그사이 정지·빈 참조·참조 변경이 발생하면 이번 POST를 건너뜁니다.
+복구 가능한 스냅샷 변경 시에도 `--interval` 주기로 대기하여 내비게이션 초기화나 경로 재탐색 중 고빈도 폴링을 방지합니다.
 
-S2995方向：mainType13的32/64/96=left，160/192/224=right；25/35的64/192=left/right；
-16/27=left，15/26=right；其它组合不触发。实时查用途，不以14/15当URI。
+S2995 방향 매핑: `mainType` 13의 32/64/96=`left`, 160/192/224=`right`; 25/35의 64/192=`left`/`right`; 16/27=`left`, 15/26=`right`; 그 외 조합은 트리거하지 않습니다. 용도(purpose)는 실시간으로 조회하며 14/15를 URI로 직접 사용하지 않습니다.
 
-实测 HCN1.1.134 在距转弯 0 米时仍可能把 `stage` 返回为空字符串。阶段省略、为 `null` 或为空字符串时，按有效剩余距离推导，≤50 米视为 `execute`，>50 米视为 `follow`。车机提供可识别的阶段时，按其原义处理。
-如果推导所需的距离无效或车机上报的阶段无法识别，程序跳过该快照。请求前复核遇到同样情况时，后续轮询可以在当前请求窗口内重试，包括 `--one-shot`。
-同一规则适用于车机以 `technology: "appleCarPlay"` 上报的 CarLife 会话。
+실측 결과 HCN1.1.134에서는 회전 지점 0m 거리에서도 `stage`가 빈 문자열로 반환될 수 있습니다. 단계가 생략되었거나 `null` 또는 빈 문자열이면 유효한 남은 거리를 기준으로 추론하여 ≤50m는 `execute`, >50m는 `follow`로 처리합니다. 헤드유닛이 인식 가능한 단계를 제공하면 원래 의미대로 처리합니다.
+추론에 필요한 거리가 유효하지 않거나 헤드유닛이 보고한 단계를 인식할 수 없으면 프로그램은 해당 스냅샷을 건너뜁니다. 요청 전 재검증에서 동일한 상황이 발생하면 이후 폴링이 현재 요청 윈도우 내에서 재시도할 수 있으며 이는 `--one-shot`에도 적용됩니다.
+동일한 규칙이 헤드유닛에 의해 `technology: "appleCarPlay"`로 보고되는 CarLife 세션에도 적용됩니다.
 
-默认在 `execute` 阶段直接提示，或在 `follow` 阶段达到距离阈值时预告。车速取最近 3 次连续有效读数的算术平均值。平均车速在 90 km/h 及以下默认提前 20 秒，超过 90 km/h 默认提前 30 秒。
-把平均车速向下取到 10 km/h 的整数倍，按 `档位车速(km/h) / 3.6 × 提前秒数` 计算距离，并限制在 50–2000 米内。
-`--follow-lead-time` 设置 90 km/h 及以下的提前秒数，高速段使用该值的 1.5 倍。距离上下限可在 50–2000 米内配置。
-车速未知回退150米。`--adaptive-follow=false`关闭自适应且不读取速度。
-首个灯效请求成功后冻结触发时的距离阈值并暂停车速读取，SmartLight 按自身节奏播放。
-周期内补发沿用冻结阈值。窗口到期或完成 one-shot 清理后，继续等待导航确认周期结束。
-`--follow-distance 0`保持仅execute并跳过车速读取。单位m/km/mi/yd/ft归一化；拒绝bool/负/非有限/字符串/
-未知单位。
+기본적으로 `execute` 단계에서 직접 안내하거나, `follow` 단계에서 거리 임계값에 도달하면 사전 예고합니다. 차속은 최근 3회 연속 유효 측정값의 산술 평균을 사용합니다. 평균 차속이 90 km/h 이하이면 기본 선행 20초, 90 km/h 초과이면 기본 선행 30초입니다.
+평균 차속을 10 km/h의 정수 배수로 내림하고 `구간 차속(km/h) / 3.6 × 선행 초`로 거리를 계산하며 50–2000m 범위로 제한합니다.
+`--follow-lead-time`은 90 km/h 이하의 선행 초를 설정하고, 고속 구간에서는 이 값의 1.5배를 사용합니다. 거리 하한/상한은 50–2000m 내에서 설정할 수 있습니다.
+차속을 알 수 없으면 150m로 폴백합니다. `--adaptive-follow=false`는 적응형 제어를 끄고 속도를 읽지 않습니다.
+첫 조명 효과 요청이 성공한 뒤에는 트리거 시점의 거리 임계값을 동결하고 차속 읽기를 일시 중지하며, SmartLight가 자체 리듬으로 재생합니다.
+주기 내 재발송 시에도 동결된 임계값을 그대로 사용합니다. 윈도우가 만료되거나 one-shot 정리가 완료된 뒤에도 내비게이션이 주기 종료를 확인할 때까지 계속 대기합니다.
+`--follow-distance 0`은 `execute` 전용 모드를 유지하고 차속 읽기를 건너뜁니다. 단위 `m/km/mi/yd/ft`는 정규화되며, bool/음수/비유한값/문자열/알 수 없는 단위는 거부합니다.
 
-首次满足 `follow` 距离阈值、首次进入 `execute` 时各计 15 秒。`--max-duration` 同时调整两段长度。
-开放窗口内按至少 `hold` 间隔检查准确的队列项，服务已移除时才补发。窗口到期后停止新发和补发，
-仍在队列中的灯效继续由 SmartLight 播放。阶段来回切换和元素 ID 刷新沿用已开始的计时。
+`follow` 거리 임계값을 처음 충족할 때와 `execute`에 처음 진입할 때 각각 15초를 카운트합니다. `--max-duration`은 두 구간 길이를 동시에 조정합니다.
+열린 윈도우 내에서는 최소 `hold` 간격으로 정확한 큐 항목을 확인하며, 서비스에서 제거된 경우에만 재발송합니다. 윈도우가 만료되면 신규 발송과 재발송을 중지하며,
+이미 큐에 있는 조명 효과는 SmartLight가 계속 재생합니다. 단계가 앞뒤로 전환되거나 요소 ID가 갱신되어도 이미 시작된 타이머를 유지합니다.
 
-远离触发范围、导航停用、确认无下一机动、进入 `prepare` 或 `instruction`，或切换来源或方向时结束周期并恢复采样。
-导航从左转直接切到右转（或从右转切到左转）时，先清理上一方向的灯效请求，再处理新方向。新方向满足触发条件时可在同一轮提交请求，即使旧请求的 `hold` 尚未到期。若切换发生在读取期间，旧元素返回 404、410 或已被替换时跳过当前快照，按正常间隔继续读取。
-未观测到边界的同向转弯继续共享周期。`--one-shot` 只在 `execute` 提示一次，按 `hold` 撤销。
-在途 POST 按 HTTP 超时完成。成功时保存 Location，并在导航结束或监控退出时清理对应请求。
+트리거 범위에서 멀어지거나, 내비게이션이 비활성화되거나, 다음 기동이 없음이 확인되거나, `prepare` 또는 `instruction`에 진입하거나, 소스 또는 방향이 전환되면 주기를 종료하고 샘플링을 재개합니다.
+내비게이션이 좌회전에서 우회전으로(또는 우회전에서 좌회전으로) 바로 전환되면, 먼저 이전 방향의 조명 요청을 정리한 뒤 새 방향을 처리합니다. 새 방향이 트리거 조건을 충족하면 이전 요청의 `hold`가 만료되지 않았더라도 같은 라운드에서 요청을 제출할 수 있습니다. 읽는 도중에 전환이 발생해 이전 요소가 404, 410을 반환하거나 이미 교체된 경우 현재 스냅샷을 건너뛰고 정상 간격으로 계속 읽습니다.
+경계가 관측되지 않은 같은 방향의 연속 회전은 주기를 공유합니다. `--one-shot`은 `execute`에서만 1회 안내하고 `hold`에 따라 취소합니다.
+전송 중인 POST는 HTTP 타임아웃에 따라 완료됩니다. 성공 시 Location을 저장하며, 내비게이션 종료 또는 모니터 종료 시 해당 요청을 정리합니다.
 
-| 参数 | 默认 | 意义 |
+| 매개변수 | 기본값 | 의미 |
 |---|---|---|
-| --base | 必填 | SmartLight service URI |
-| --nav-base / --nav-registry | 二选一必填 | 实际导航服务/注册中心 |
-| --apply | false | 创建请求，默认只读 |
-| --interval | 2 | 轮询延迟0.1–5秒，HTTP另占时间；低于2秒可能闪屏 |
-| --hold | 3 | 重复模式完成检查/重试最小间隔；one-shot保持时长，0.1–5秒，不是server TTL |
-| --max-duration | 15 | 每个阶段的点亮和补发窗口，1–300 秒 |
-| --follow-distance | 150 | 固定/车速失败回退米阈值0–1000；0关闭follow策略 |
-| --adaptive-follow | true | 车速自适应；显式false关闭 |
-| --one-shot | false | 每次转弯在 execute 提示一次 |
-| --timeout | 2 | 每请求0.1–15秒；GET运输最多3次 |
-| --iterations | 0 | 0持续，正数有界 |
-| --state-dir | TMPDIR/smartlight-carplay | 状态与原子目录锁 |
+| --base | 필수 | SmartLight 서비스 URI |
+| --nav-base / --nav-registry | 둘 중 하나 필수 | 실제 내비게이션 서비스 / 레지스트리 |
+| --apply | false | 요청 생성 여부, 기본값은 읽기 전용 |
+| --interval | 2 | 폴링 지연 0.1–5초(HTTP 소요 시간 별도); 2초 미만이면 화면 깜빡임 가능 |
+| --hold | 3 | 반복 모드 완료 확인/재시도 최소 간격; one-shot 유지 시간, 0.1–5초, 서버 TTL 아님 |
+| --max-duration | 15 | 각 단계의 점등 및 재발송 윈도우, 1–300초 |
+| --follow-distance | 150 | 고정/차속 실패 시 폴백 미터 임계값 0–1000; 0이면 follow 정책 비활성화 |
+| --adaptive-follow | true | 차속 적응형 제어; 명시적 false로 비활성화 |
+| --one-shot | false | 회전마다 execute에서 1회만 안내 |
+| --timeout | 2 | 요청당 타임아웃 0.1–15초; GET 전송 실패 시 최대 3회 시도 |
+| --iterations | 0 | 0은 지속 실행, 양수는 유한 횟수 |
+| --state-dir | TMPDIR/smartlight-carplay | 상태 파일 및 원자적 디렉터리 잠금 |
 
-注册中心GET /?name=simplenavigation，唯一返回uri才是service；不猜端口或混用回环。
+레지스트리 `GET /?name=simplenavigation`에서 유일하게 반환된 `uri`만 실제 서비스입니다. 포트를 추측하거나 루프백을 혼용하지 마세요.
 
 ```sh
 ./smartlight-agl carplay --base "$BASE" --nav-registry "$REGISTRY" \
@@ -72,57 +72,49 @@ S2995方向：mainType13的32/64/96=left，160/192/224=right；25/35的64/192=le
   --nav-registry-auth-file /path/to/registry-header.txt --apply
 ```
 
-三侧凭据不继承、不入日志状态。prefix mapping用advertised-base/nav-advertised-base。
-车速为独立GET数据源，默认从`http://[fd53:7cb8:383:3::99]:8080/`发现Displayspeed；
-可用`--speed-uri`指定确认后的集合/元素。2026-11-17实车只读确认默认入口连接超时，
-本机registry的`?name=DisplaySpeed`返回`http://[fd53:7cb8:383:3::73]:29721/DisplaySpeed/`，
-其返回的车速集合为`/DisplaySpeed/speeds/`，boot-start.sh已显式配置此集合。
-registry名称区分大小写，`Displayspeed`查不到此服务；其它车辆需重新查询实际URI。
-`--speed-unit auto`要求返回unit，支持km/h、mph、m/s及VIWI的kmPerHour、milesPerHour；
-也可显式传已确认的同义单位，仍拒绝km/h与mph冲突。独立凭据用speed-auth-file。
-启动或恢复采样后，凑满 3 次有效读数前使用固定距离。读取失败或最新读数过期时，清空采样并回退到固定距离。暂停采样期间，`carplay_snapshot` 用
-`speed_sampling_paused` 标记冻结的阈值和平均车速。完整参数见README双语教程。
-代理访问前缀只用于HTTP请求地址；POST的purpose引用使用服务端路径，状态及清理保留访问路径。
-Ctrl-C/SIGTERM停止来源读取；有界POST先存Location，独立cleanup context撤销本桥项。
-慢GET受脉冲deadline限制；断电、SIGKILL、失联仍需独立恢复：
+세 측의 자격 증명은 서로 상속되지 않으며 로그나 상태 파일에도 기록되지 않습니다. 프록시 경로 접두사 매핑에는 `--advertised-base` / `--nav-advertised-base`를 사용합니다.
+차속은 독립적인 GET 데이터 소스이며, 기본값은 `http://[fd53:7cb8:383:3::99]:8080/`에서 `Displayspeed`를 탐색합니다.
+`--speed-uri`로 확인된 컬렉션/요소를 직접 지정할 수 있습니다. 2026-11-17 실차 읽기 전용 확인에서 기본 진입점은 연결 시간 초과가 발생했고,
+로컬 레지스트리의 `?name=DisplaySpeed`는 `http://[fd53:7cb8:383:3::73]:29721/DisplaySpeed/`를 반환했으며,
+반환된 차속 컬렉션은 `/DisplaySpeed/speeds/`였습니다. `boot-start.sh`에는 이 컬렉션이 명시적으로 설정되어 있습니다.
+레지스트리 이름은 대소문자를 구분하므로 `Displayspeed`로는 이 서비스를 찾을 수 없습니다. 다른 차량에서는 실제 URI를 다시 조회해야 합니다.
+`--speed-unit auto`는 응답에 `unit`이 있어야 하며 `km/h`, `mph`, `m/s` 및 VIWI의 `kmPerHour`, `milesPerHour`를 지원합니다.
+확인된 동의어 단위를 명시적으로 전달할 수도 있으나 `km/h`와 `mph` 충돌은 여전히 거부됩니다. 독립 자격 증명은 `--speed-auth-file`을 사용합니다.
+샘플링 시작 또는 재개 후 유효한 측정값 3회가 모일 때까지는 고정 거리를 사용합니다. 읽기 실패 또는 최신 측정값 만료 시 샘플을 비우고 고정 거리로 폴백합니다. 샘플링 일시 중지 중에는 `carplay_snapshot`이 `speed_sampling_paused`로 동결된 임계값과 평균 차속을 표시합니다. 전체 매개변수는 README 이중 언어 가이드를 참고하세요.
+프록시 접근 접두사는 HTTP 요청 주소에만 사용됩니다. POST의 `purpose` 참조는 서버 측 경로를 사용하며, 상태 및 정리에서는 접근 경로를 유지합니다.
+Ctrl-C/SIGTERM은 소스 읽기를 중지합니다. 유한 POST는 먼저 Location을 저장하고, 독립 cleanup context가 본 브리지의 항목만 취소합니다.
+느린 GET은 펄스 deadline의 제한을 받습니다. 전원 차단, SIGKILL, 연결 두절 시에는 여전히 독립 복구가 필요합니다:
 
 ```sh
 ./smartlight-agl cleanup --state /tmp/日志给出的实际状态.json
 sh rollback.sh --state /tmp/日志给出的实际状态.json
 ```
 
-### 请求失败与持续运行
+### 요청 실패 및 지속 실행
 
-CarPlay的一次POST失败不再直接结束整场监控。若返回有效Location，先按准确URI
-清理，清理成功后记录`carplay_post_ignored`并等待正常`--hold`节奏。
-没有Location时不猜删除目标，将原意图保存为同目录`ignored-post-随机值.json`，
-保留未知结果证据后继续监控；这不表示服务端已拒绝或队列已清空。
-旧版本无Location的待处理状态在启动时同样归档，日志/证据供后续核对。
+CarPlay의 단일 POST 실패가 더 이상 전체 모니터링을 즉시 종료하지 않습니다. 유효한 Location이 반환되면 먼저 정확한 URI로 정리하고, 정리 성공 시 `carplay_post_ignored`를 기록한 뒤 정상 `--hold` 리듬을 기다립니다.
+Location이 없는 경우에는 삭제 대상을 추측하지 않고 원래 의도를 같은 디렉터리의 `ignored-post-随机值.json`으로 보관하여 알 수 없는 결과 증거를 남긴 뒤 모니터링을 계속합니다. 이는 서버가 요청을 거부했거나 큐가 비워졌음을 의미하지 않습니다.
+이전 버전에서 Location이 없던 대기 상태 역시 시작 시 동일하게 보관되며, 로그/증거는 후속 대조용으로 남습니다.
 
-有Location但清理失败的请求仍保留原状态，退出码为**78**，不继续制造新请求。
-这比旧Python main“清理失败也忘记身份”的策略更保守：保留可恢复的身份，避免遗留灯效项。
-手动Go/Python触发与独立rollback继续保持原恢复规则，未知身份仍不会按名称删除。
-HTTP层POST/DELETE没有重试，连续监控的后续脉冲会重新检查来源及现有队列。
+Location이 있으나 정리에 실패한 요청은 여전히 원래 상태를 보존하고 종료 코드 **78**로 종료하며, 새 요청을 계속 만들지 않습니다.
+이는 기존 Python `main`의 "정리 실패 시에도 식별 정보를 잊는" 전략보다 보수적이며, 복구 가능한 식별 정보를 보존하여 잔여 조명 항목이 남는 것을 방지합니다.
+수동 Go/Python 트리거와 독립 `rollback`은 기존 복구 규칙을 그대로 유지하며, 알 수 없는 식별 정보는 여전히 이름으로 삭제하지 않습니다.
+HTTP 계층의 POST/DELETE에는 재시도가 없으며, 연속 모니터링의 후속 펄스가 소스와 기존 큐를 다시 검사합니다.
 
-已有明确未完成请求/锁会拒绝apply；确认旧进程结束、恢复状态后手动移除空
-carplay-monitor.lock，不用另一目录重复运行。
+이미 명백히 완료되지 않은 요청이나 잠금이 있으면 `--apply`가 거부됩니다. 이전 프로세스가 종료되었음을 확인하고 상태를 복구한 뒤 빈 `carplay-monitor.lock`을 수동으로 제거하세요. 다른 디렉터리에서 중복 실행하지 마세요.
 
-### 可选开机启动
+### 선택 사항: 부팅 시 자동 시작
 
-合入main的`boot-start.sh`用于现有`/lge/app_rw/ssh/boot-hook.sh`在后台调用。
-它通过systemd运行独立Go监控服务，不依附SSH会话；**仅解压/执行help不会安装服务**。
-确认Go二进制与脚本齐备并完成静止预演后，才手动运行：
+`main`에 병합된 `boot-start.sh`는 기존 `/lge/app_rw/ssh/boot-hook.sh`에서 백그라운드로 호출하기 위한 스크립트입니다.
+SSH 세션에 의존하지 않고 systemd를 통해 독립 Go 모니터링 서비스를 실행하며, **단순 압축 해제나 help 실행만으로는 서비스가 설치되지 않습니다**.
+Go 바이너리와 스크립트가 모두 준비되었고 정차 상태 드라이런을 마친 뒤에만 수동으로 실행하세요:
 
 ```sh
 sh boot-start.sh
 ```
 
-脚本使用当前文档HOST和本机registry，自动加`--apply`，写入
-`/run/systemd/system/smartlight-carplay.service`并调用systemctl启动；普通失败5秒后重启，
-恢复错误78停止重启，`TimeoutStopSec=45s`。启动日志为`/tmp/carplay-light.log`，
-启动时达到256 KiB轮换到`/tmp/carplay-light.log.1`；旧部署目录日志不自动搬移，重启可能清空/tmp。
-速度HTTP日志带`source=speed`，传输失败用`error_kind`区分超时/拒绝连接/无路由等。
-不需要开机联动时不要调用该脚本；停用用`systemctl stop smartlight-carplay.service`，
-然后按状态清理。此轮只做shell语法/打包检查，未操作实机systemd或boot hook。
+스크립트는 현재 문서의 `HOST`와 로컬 레지스트리를 사용하며 자동으로 `--apply`를 추가해 `/run/systemd/system/smartlight-carplay.service`를 작성하고 `systemctl`로 시작합니다. 일반 실패는 5초 후 재시작하며, 복구 오류 78은 재시작을 중단하고 `TimeoutStopSec=45s`가 적용됩니다. 시작 로그는 `/tmp/carplay-light.log`이며, 시작 시 256 KiB에 도달하면 `/tmp/carplay-light.log.1`로 순환됩니다. 이전 배포 디렉터리의 로그는 자동으로 이동하지 않으며, 재부팅 시 `/tmp`가 비워질 수 있습니다.
+차속 HTTP 로그에는 `source=speed`가 붙고, 전송 실패는 `error_kind`로 타임아웃/연결 거부/경로 없음 등을 구분합니다.
+부팅 시 자동 연동이 필요 없으면 이 스크립트를 호출하지 마세요. 중지는 `systemctl stop smartlight-carplay.service` 후 상태 파일에 따라 정리하면 됩니다. 이 라운드에서는 shell 문법 및 패키징 검사만 수행했으며, 실기 systemd나 boot hook은 조작하지 않았습니다.
 
-本轮Go仅本地模拟，未实车点灯。[迁移与回退](go-migration.md)。
+이번 Go 버전 검증은 로컬 시뮬레이션만 수행되었으며 실차 점등은 테스트되지 않았습니다. [마이그레이션 및 롤백](go-migration.md).

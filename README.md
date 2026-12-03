@@ -1,21 +1,23 @@
-# SmartLight — 仪表盘导航联动 ID.Light
+> **한국어 번역본** (원본 문서: [README.zh.md](README.zh.md))
+
+# SmartLight — 계기판 내비게이션 연동 ID.Light
 
 [English](README.en.md)
 
-本项目最初针对 CarPlay 导航适配，但用途不局限于 CarPlay，也可用于 CarLife 等能向仪表盘提供导航箭头的场景，将当前转向提示同步到 ID.Light 灯带。
+본 프로젝트는 원래 CarPlay 내비게이션 연동을 위해 제작되었으나, 용도가 CarPlay에만 국한되지 않으며 CarLife 등 계기판에 내비게이션 화살표를 제공할 수 있는 환경에서도 현재 회전 안내를 ID.Light 라이트 스트립에 동기화하는 데 사용할 수 있습니다.
 
-**使用前提：仪表盘能够显示当前导航的转向箭头，且车机已有的 `simplenavigation` 服务能提供程序可识别的导航数据。** 程序读取这些数据，再通过 SmartLight 请求灯效；不抓屏、不解析原始 iAP2，也不修改固件或手机 App。仅在中控屏显示导航、未向仪表盘提供导航箭头时，无法通过本程序联动。
+**사용 전제 조건: 계기판에 현재 내비게이션의 회전 화살표가 표시될 수 있어야 하며, 헤드유닛의 기존 `simplenavigation` 서비스가 프로그램이 인식할 수 있는 내비게이션 데이터를 제공해야 합니다.** 프로그램은 이 데이터를 읽어 SmartLight를 통해 조명 효과를 요청하며, 화면을 캡처하거나 원본 iAP2를 파싱하지 않고 펌웨어나 스마트폰 앱도 수정하지 않습니다. 센터 디스플레이에만 내비게이션이 표시되고 계기판에 내비게이션 화살표가 제공되지 않는 경우에는 본 프로그램으로 연동할 수 없습니다.
 
-**部分情况下，CarLife 可能不会联动仪表盘导航箭头。如果灯光不亮，请先留意仪表盘导航箭头是否正常显示、是否随当前导航更新。**
+**경우에 따라 CarLife는 계기판 내비게이션 화살표와 연동되지 않을 수 있습니다. 조명이 켜지지 않으면 먼저 계기판 내비게이션 화살표가 정상적으로 표시되고 현재 경로 안내에 따라 갱신되는지 확인하세요.**
 
-当前实现按 `technology=appleCarPlay` 选择导航上下文；CarLife 等来源需要由车机提供兼容上下文，若使用其他 `technology` 值则仍需适配。命令、脚本和日志中的 `carplay` 名称沿用最初适配时的命名。
+현재 구현은 `technology=appleCarPlay` 기준으로 내비게이션 컨텍스트를 선택합니다. CarLife 등의 소스는 헤드유닛이 호환 컨텍스트를 제공해야 하며, 다른 `technology` 값을 사용하는 경우에는 별도 적응 작업이 필요합니다. 명령어, 스크립트 및 로그의 `carplay` 명칭은 초기 적응 당시의 이름을 그대로 유지하고 있습니다.
 
-**程序已通过实车联动测试。** 不同车机的服务地址和导航数据兼容性可能不同，首次部署请在停车状态先做只读预演。
+**프로그램은 실차 연동 테스트를 통과했습니다.** 헤드유닛마다 서비스 주소와 내비게이션 데이터 호환성이 다를 수 있으므로, 최초 배포 시에는 정차 상태에서 먼저 읽기 전용 드라이런(사전 점검)을 수행하세요.
 
-## 快速开始
+## 빠른 시작
 
-1. 从 [GitHub Releases](https://github.com/vw-id-headunit-lab/smartlight-agl/releases) 下载 `smartlight-agl-go-linux-arm64.tar.gz` 和同名 `.sha256` 校验文件。也可在开发机用 Go 1.22+ 执行 `go run ./cmd/build-release`，产物在 `dist/`。车机无需额外安装运行环境或编译器。
-2. 校验后将运行包复制到 AGL 车机，并解压。下文命令在解压出的目录中运行：
+1. [GitHub Releases](https://github.com/vw-id-headunit-lab/smartlight-agl/releases)에서 `smartlight-agl-go-linux-arm64.tar.gz`와 같은 이름의 `.sha256` 체크섬 파일을 다운로드합니다. 개발 머신에서 Go 1.22+로 `go run ./cmd/build-release`를 실행해 직접 빌드할 수도 있으며, 결과물은 `dist/`에 생성됩니다. 헤드유닛에는 별도의 런타임이나 컴파일러를 설치할 필요가 없습니다.
+2. 무결성 검증 후 실행 패키지를 AGL 헤드유닛으로 복사하고 압축을 해제합니다. 아래 명령은 압축을 푼 디렉터리 안에서 실행합니다:
 
    ```sh
    sha256sum -c smartlight-agl-go-linux-arm64.tar.gz.sha256
@@ -23,7 +25,7 @@
    cd smartlight-agl
    ```
 
-3. 在车机 HMI 中开启 ID.Light 导航提示，连接 CarPlay 或符合上述兼容条件的 CarLife 并开始导航，确认仪表盘已显示导航箭头。设置下列地址（`BASE` 按目标车机确认的地址修改），只读检查 10 轮：
+3. 헤드유닛 HMI에서 ID.Light 내비게이션 안내를 켜고, CarPlay 또는 위 호환 조건을 충족하는 CarLife를 연결해 내비게이션을 시작한 뒤 계기판에 내비게이션 화살표가 표시되는지 확인합니다. 아래 주소(`BASE`는 대상 헤드유닛에서 확인된 주소로 수정)를 설정하고 읽기 전용으로 10회 점검합니다:
 
    ```sh
    BASE='http://[fd53:7cb8:383:3::73]:49520/smartlight/'
@@ -31,49 +33,49 @@
    sh carplay_light.sh --base "$BASE" --nav-registry "$REGISTRY" --iterations 10
    ```
 
-   `REGISTRY` 是车机 AGL 本机的服务注册中心，不是导航服务本身。确认 `carplay_started` 中 `apply=false`，以及 `carplay_snapshot` 中导航已激活、方向与当前路线一致。
+   `REGISTRY`는 헤드유닛 AGL 로컬의 서비스 레지스트리이며, 내비게이션 서비스 자체가 아닙니다. `carplay_started`에서 `apply=false`인지, 그리고 `carplay_snapshot`에서 내비게이션이 활성화(`active`)되어 있고 방향이 현재 경로와 일치하는지 확인하세요.
 
-4. 预演无误后，加 `--apply` 启用联动：
+4. 드라이런에서 이상이 없으면 `--apply`를 추가해 연동을 활성화합니다:
 
    ```sh
    sh carplay_light.sh --base "$BASE" --nav-registry "$REGISTRY" \
      --apply --interval 2 --hold 3 --state-dir /tmp/smartlight-carplay
    ```
 
-   **不要为了提速而降低 `--interval 2` 或 `--hold 3`，否则可能闪屏。**
+   **속도를 높이기 위해 `--interval 2`나 `--hold 3`보다 작은 값을 지정하지 마세요. 그렇지 않으면 화면이 깜빡일 수 있습니다.**
 
-## 触发规则
+## 트리거 규칙
 
-- 车机省略 `stage`、返回 `null` 或空字符串时，按有效剩余距离推导阶段。≤50 米视为 `execute`，>50 米视为 `follow`。如果缺少可用距离或收到无法识别的阶段，程序跳过当前样本并继续轮询。以 `appleCarPlay` 上报的 CarLife 会话也适用此规则。
-- 仅跟随当前导航转向。`execute` 阶段直接提示，`follow` 阶段达到距离阈值时预告。每 10 km/h 一档，90 km/h 及以下默认按 20 秒计算，超过 90 km/h 按 30 秒计算，距离限制为 50–2000 米。车速不可用时回退到 150 米。
-- 首次灯效请求成功后，使用 SmartLight 原有播放节奏，固定本次转弯的距离阈值并暂停读取车速，直到导航确认转弯周期结束。
-- 首次满足 `follow` 距离阈值、首次进入 `execute` 时各开一个默认 15 秒的点亮和补发窗口。默认至少间隔 3 秒检查队列，确认服务已移除本次请求才补发。窗口到期或阶段切换时，保留仍在队列中的灯效。
-- `--one-shot` 把唯一一次提示留给 `execute`，默认保持 3 秒后撤销。`--follow-distance 0` 也仅在 `execute` 提示。
-- 若默认车速入口不可用，从车机注册中心查找 `DisplaySpeed`（区分大小写），将确认的集合 URI 通过 `--speed-uri` 传给预演和联动命令。已知导航 URI、独立鉴权和其他参数见 [CarPlay 配置](docs/carplay.md)。
+- 헤드유닛이 `stage`를 생략하거나 `null` 또는 빈 문자열을 반환할 경우, 유효한 남은 거리를 기준으로 단계를 추론합니다. 50m 이하는 `execute`, 50m 초과는 `follow`로 간주합니다. 사용 가능한 거리가 없거나 인식할 수 없는 단계를 수신하면 프로그램은 현재 샘플을 건너뛰고 폴링을 계속합니다. `appleCarPlay`로 보고되는 CarLife 세션에도 이 규칙이 적용됩니다.
+- 현재 내비게이션 회전 안내만 추종합니다. `execute` 단계에서는 즉시 안내하고, `follow` 단계에서는 거리 임계값에 도달했을 때 사전 예고합니다. 10 km/h 단위로 구간을 나누어 90 km/h 이하는 기본 20초, 90 km/h 초과는 30초 기준으로 계산하며, 거리는 50–2000m 범위로 제한됩니다. 차속을 사용할 수 없을 때는 150m로 폴백합니다.
+- 첫 조명 효과 요청이 성공한 뒤에는 SmartLight의 기존 재생 리듬을 사용하며, 이번 회전의 거리 임계값을 고정하고 내비게이션이 회전 주기 종료를 확인할 때까지 차속 읽기를 일시 중지합니다.
+- `follow` 거리 임계값을 처음 충족할 때와 `execute`에 처음 진입할 때 각각 기본 15초의 점등 및 재발송 윈도우를 엽니다. 기본 최소 3초 간격으로 큐를 확인하여 서비스가 이번 요청을 제거했음이 확인된 경우에만 재발송합니다. 윈도우가 만료되거나 단계가 전환될 때 큐에 아직 남아 있는 조명 효과는 그대로 유지합니다.
+- `--one-shot`은 유일한 1회 안내를 `execute` 단계에만 남기며, 기본 3초 유지 후 취소합니다. `--follow-distance 0` 역시 `execute` 단계에서만 안내합니다.
+- 기본 차속 진입점을 사용할 수 없는 경우 헤드유닛 레지스트리에서 `DisplaySpeed`(대소문자 구분)를 조회하고, 확인된 컬렉션 URI를 `--speed-uri`로 드라이런 및 연동 명령에 전달하세요. 알려진 내비게이션 URI, 독립 인증 및 기타 매개변수는 [CarPlay 설정](docs/carplay.md)을 참고하세요.
 
-### 默认车速自适应
+### 기본 차속 적응형 제어
 
-| 平均车速示例 | 默认 `follow` 触发距离 |
+| 평균 차속 예시 | 기본 `follow` 트리거 거리 |
 |---|---|
-| 0 至不足 10 km/h | 50 米（下限） |
-| 30 至不足 40 km/h | 约 166.7 米 |
-| 90 km/h | 500 米 |
-| 超过 90 至不足 100 km/h | 750 米 |
-| 120 至不足 130 km/h | 1000 米 |
-| ≥240 km/h | 2000 米（上限） |
+| 0 이상 10 km/h 미만 | 50m (하한) |
+| 30 이상 40 km/h 미만 | 약 166.7m |
+| 90 km/h | 500m |
+| 90 초과 100 km/h 미만 | 750m |
+| 120 이상 130 km/h 미만 | 1000m |
+| ≥240 km/h | 2000m (상한) |
 
-程序取最近 3 次连续有效读数的算术平均值。先按平均车速确定提前秒数，90 km/h 及以下为 20 秒，超过 90 km/h 为 30 秒。再把平均车速向下取到 10 km/h 的整数倍，按 `档位车速(km/h) / 3.6 × 提前秒数` 计算距离，限制在 50–2000 米内。
-`--follow-lead-time` 设置 90 km/h 及以下的提前秒数，高速段使用该值的 1.5 倍。`--follow-min-distance` 和 `--follow-max-distance` 可收紧距离范围。
+프로그램은 최근 3회 연속 유효 측정값의 산술 평균을 계산합니다. 먼저 평균 차속에 따라 선행 초(lead time)를 결정하며, 90 km/h 이하는 20초, 90 km/h 초과는 30초입니다. 그런 다음 평균 차속을 10 km/h의 정수 배수로 내림하고, `구간 차속(km/h) / 3.6 × 선행 초`로 거리를 계산하여 50–2000m 이내로 제한합니다.
+`--follow-lead-time`은 90 km/h 이하의 선행 초를 설정하며, 고속 구간에서는 이 값의 1.5배를 사용합니다. `--follow-min-distance`와 `--follow-max-distance`로 거리 범위를 좁힐 수 있습니다.
 
-这是可调整的项目策略，不是原厂规则，也不识别道路类型；相同车速在不同道路类型下使用相同阈值。
-默认只读发现入口为 `http://[fd53:7cb8:383:3::99]:8080/`。程序跟随 `Displayspeed` 下返回的 URI，读取 `type=velocityPrimary` 的 `currentValue`，不猜测资源名称或 UUID。
-`--speed-unit auto` 要求响应明确提供 `unit=km/h|mph|m/s`，也接受 VIWI 枚举 `kmPerHour`（km/h）和 `milesPerHour`（mph）；单位缺失或未知时回退到固定距离。
-配置单位与响应单位会先归一化别名再比较，仍会拒绝 km/h 与 mph 等单位冲突。
+이는 조정 가능한 프로젝트 정책이며 순정 규칙이 아니고 도로 유형도 판별하지 않습니다. 도로 종류와 무관하게 같은 차속이면 동일한 임계값을 사용합니다.
+기본 읽기 전용 탐색 진입점은 `http://[fd53:7cb8:383:3::99]:8080/`입니다. 프로그램은 `Displayspeed` 아래 반환된 URI를 따라가 `type=velocityPrimary`의 `currentValue`를 읽으며, 리소스 이름이나 UUID를 추측하지 않습니다.
+`--speed-unit auto`는 응답에 `unit=km/h|mph|m/s`가 명시적으로 포함되어야 하며, VIWI 열거형 `kmPerHour`(km/h) 및 `milesPerHour`(mph)도 허용합니다. 단위가 누락되었거나 알 수 없는 경우 고정 거리로 폴백합니다.
+설정 단위와 응답 단위는 별칭 정규화 후 비교하며, km/h와 mph 간 단위 충돌은 여전히 거부합니다.
 
-2026-11-17 的实车只读检查发现，默认入口连接超时。本机注册中心查询 `GET http://[::1]/?name=DisplaySpeed` 返回 `::73:29721/DisplaySpeed/`，其返回的车速集合为 `/DisplaySpeed/speeds/`，单位为 `kmPerHour`。
-注册名称区分大小写，`name=Displayspeed` 无匹配结果。`boot-start.sh` 已使用这辆车确认的集合；其他车辆需重新查询注册中心并跟随实际返回的服务 URI。
+2026-11-17 실차 읽기 전용 점검에서 기본 진입점은 연결 시간 초과가 발생했습니다. 로컬 레지스트리 조회 `GET http://[::1]/?name=DisplaySpeed`는 `::73:29721/DisplaySpeed/`를 반환했고, 해당 서비스가 반환한 차속 컬렉션은 `/DisplaySpeed/speeds/`, 단위는 `kmPerHour`였습니다.
+레지스트리 이름은 대소문자를 구분하므로 `name=Displayspeed`는 일치하는 결과가 없습니다. `boot-start.sh`는 이 차량에서 확인된 컬렉션을 이미 사용하고 있으며, 다른 차량에서는 레지스트리를 다시 조회해 실제로 반환된 서비스 URI를 따라가야 합니다.
 
-确认车速 URI 和单位后，可跳过发现，先做只读预演：
+차속 URI와 단위를 확인한 뒤에는 탐색을 건너뛰고 먼저 읽기 전용 드라이런을 수행할 수 있습니다:
 
 ```sh
 SPEED_URI='http://[fd53:7cb8:383:3::73]:29721/DisplaySpeed/speeds/'
@@ -81,58 +83,58 @@ sh carplay_light.sh --base "$BASE" --nav-registry "$REGISTRY" \
   --speed-uri "$SPEED_URI" --iterations 10
 ```
 
-这辆车可使用默认 `auto`，显式指定 `--speed-unit km/h` 也能匹配 `kmPerHour`。程序同样支持 `mph` 和 `m/s`，但必须与确认的单位一致。
-独立车速凭据通过 `--speed-auth-file` 提供，不继承灯效或导航凭据。`adaptive_follow` 和 `carplay_snapshot` 日志中的 `speed_available`、`speed_kph`、`follow_distance_m` 分别表示平均车速是否可用、分档前的平均车速和当前距离阈值。
-本次转弯已有成功请求时，`speed_sampling_paused` 标记保留的车速和阈值。
+이 차량에서는 기본 `auto`를 사용할 수 있으며, `--speed-unit km/h`를 명시적으로 지정해도 `kmPerHour`와 일치합니다. 프로그램은 `mph`와 `m/s`도 지원하지만 확인된 단위와 반드시 일치해야 합니다.
+독립 차속 자격 증명은 `--speed-auth-file`로 전달하며, 조명이나 내비게이션 자격 증명을 상속받지 않습니다. `adaptive_follow` 및 `carplay_snapshot` 로그의 `speed_available`, `speed_kph`, `follow_distance_m`는 각각 평균 차속 사용 가능 여부, 구간 반올림 전 평균 차속, 현재 거리 임계값을 나타냅니다.
+이번 회전에서 이미 성공한 요청이 있는 경우 `speed_sampling_paused`가 유지 중인 차속과 임계값을 표시합니다.
 
-| 参数 | 默认值 | 含义 |
+| 매개변수 | 기본값 | 의미 |
 |---|---|---|
-| `--speed-base` | 上述 `::99:8080` 入口 | 未指定 `--speed-uri` 时使用的服务树 |
-| `--speed-unit` | `auto` | 读取响应单位，或指定已确认的单位 |
-| `--follow-lead-time` | 20 秒 | 90 km/h 及以下的提前秒数，范围 1–30 秒，超过 90 km/h 使用该值的 1.5 倍 |
-| `--follow-min-distance` / `--follow-max-distance` | 50 / 2000 米 | 自适应距离上下限，范围 50–2000 米 |
-| `--speed-interval` | 2 秒 | 一次车速读取完成后的最短等待时间，至少 1 秒 |
-| `--speed-timeout` | 1 秒 | 包含 GET 重试的车速读取或发现总预算 |
-| `--speed-max-age` | 5 秒 | 按本地接收时间计算的有效期，至少为 interval + timeout |
+| `--speed-base` | 위 `::99:8080` 진입점 | `--speed-uri` 미지정 시 사용하는 서비스 트리 |
+| `--speed-unit` | `auto` | 응답 단위를 읽거나 확인된 단위를 지정 |
+| `--follow-lead-time` | 20초 | 90 km/h 이하 선행 초(범위 1–30초), 90 km/h 초과는 이 값의 1.5배 |
+| `--follow-min-distance` / `--follow-max-distance` | 50 / 2000m | 적응형 거리 하한/상한(범위 50–2000m) |
+| `--speed-interval` | 2초 | 차속 읽기 1회 완료 후 최소 대기 시간(최소 1초) |
+| `--speed-timeout` | 1초 | GET 재시도를 포함한 차속 읽기 또는 탐색 총 예산 |
+| `--speed-max-age` | 5초 | 로컬 수신 시각 기준 유효 기간(최소 interval + timeout) |
 
-启动时先使用固定距离。读取失败、最新读数过期或从暂停中恢复时，重新收集 3 次有效读数，期间使用固定距离。新鲜度按最新读数的本地接收时间计算，**不能证明上游传感器仍在更新**。
-首次请求成功前，车速决定 `follow` 是否满足触发距离；完成检查仍在各阶段的请求窗口内按既定间隔进行。
+시작 시에는 먼저 고정 거리를 사용합니다. 읽기 실패, 최신 측정값 만료 또는 일시 중지에서 복귀한 경우에는 유효한 측정값 3회를 다시 수집하며, 그 동안은 고정 거리를 사용합니다. 신선도는 최신 측정값의 로컬 수신 시각 기준으로 계산하며, **상위 센서가 계속 갱신되고 있음을 증명하지는 않습니다**.
+첫 요청이 성공하기 전까지는 차속이 `follow` 트리거 거리 충족 여부를 결정하며, 완료 확인은 각 단계의 요청 윈도우 내에서 정해진 간격대로 수행됩니다.
 
-关闭自适应，使用固定 150 米阈值（不再请求车速）：
+적응형 제어를 끄고 고정 150m 임계값 사용 (차속 요청 안 함):
 
 ```sh
 sh carplay_light.sh --base "$BASE" --nav-registry "$REGISTRY" \
   --adaptive-follow=false --follow-distance 150 --iterations 10
 ```
 
-仅在 `execute` 阶段提示一次：
+`execute` 단계에서만 1회 안내:
 
 ```sh
 sh carplay_light.sh --base "$BASE" --nav-registry "$REGISTRY" \
   --apply --follow-distance 0 --one-shot --state-dir /tmp/smartlight-carplay
 ```
 
-## 停止与恢复
+## 중지 및 복구
 
-前台运行时按 **Ctrl-C**。程序只尝试撤销自己创建的灯效项，不清空其他应用的队列。若日志提示 `cleanup_pending` 或程序退出码为 `78`，保留状态文件，先用日志中的实际路径回退，再重新启动：
+포그라운드 실행 중에는 **Ctrl-C**를 누릅니다. 프로그램은 자신이 생성한 조명 효과 항목만 취소하려고 시도하며, 다른 앱의 큐는 비우지 않습니다. 로그에 `cleanup_pending`이 표시되거나 프로그램이 종료 코드 `78`로 종료된 경우, 상태 파일을 보존하고 로그에 출력된 실제 경로로 먼저 롤백한 뒤 다시 시작하세요:
 
 ```sh
 sh rollback.sh --state '/tmp/smartlight-carplay/实际状态文件.json'
 ```
 
-不要同时运行多个实例，也不要更换状态目录来绕过遗留锁。
+여러 인스턴스를 동시에 실행하지 마시고, 남아 있는 잠금을 우회하려고 상태 디렉터리를 바꾸지 마세요.
 
-需要开机联动时，核对 `boot-start.sh` 中的地址和凭据后运行 `sh boot-start.sh`。它会启动带 `--apply` 的 systemd 服务，但不会自动配置持久的 boot hook。日志在 `/tmp/carplay-light.log`；停用命令为 `systemctl stop smartlight-carplay.service`。
+부팅 시 자동 연동이 필요한 경우 `boot-start.sh`의 주소와 자격 증명을 확인한 뒤 `sh boot-start.sh`를 실행하세요. 이 스크립트는 `--apply`가 포함된 systemd 서비스를 시작하지만, 영구 boot hook을 자동으로 구성하지는 않습니다. 로그는 `/tmp/carplay-light.log`에 저장되며, 중지 명령은 `systemctl stop smartlight-carplay.service`입니다.
 
-## 更多资料
+## 추가 자료
 
-- [CarPlay 配置与恢复](docs/carplay.md) · [常见问题](docs/troubleshooting.md) · [手动触发与调试](docs/debugging.md)
-- [开发测试](docs/testing.md) · [MIT 许可](LICENSE) · [第三方声明](THIRD_PARTY_NOTICES.md)
+- [CarPlay 설정 및 복구](docs/carplay.md) · [자주 묻는 질문](docs/troubleshooting.md) · [수동 트리거 및 디버깅](docs/debugging.md)
+- [개발 및 테스트](docs/testing.md) · [MIT 라이선스](LICENSE) · [서드파티 고지](THIRD_PARTY_NOTICES.md)
 
-## 赞赏
+## 후원
 
-折腾车机挺有意思，也得花时间、费心思，再搭上一些流量和不少 AI Token。
+헤드유닛을 만지는 건 꽤 재미있지만, 시간과 노력, 모바일 데이터, 그리고 꽤 많은 AI 토큰이 듭니다.
 
-如果这个项目帮到了你，欢迎支持我继续折腾。谢谢 :)
+이 프로젝트가 도움이 되었다면 계속 탐구할 수 있도록 후원해 주시면 감사하겠습니다 :)
 
-[在爱发电赞赏](https://ifdian.net/a/NULLYing)
+[Afdian에서 후원하기](https://ifdian.net/a/NULLYing)

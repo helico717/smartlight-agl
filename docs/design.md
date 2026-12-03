@@ -1,78 +1,24 @@
-# Go design
+> **한국어 번역본** (원본 문서: [design.en.md](design.en.md))
 
-cmd/smartlight-agl: signal-aware CLI. internal/smartlight/client.go: stdlib HTTP,
-URI/origin/prefix/page bounds, registry and GET-only retries. state.go: real
-purpose/preflight, exclusive v1/v2 state, Location first, exact rollback.
-navigation.go: source snapshot/semantic revalidation, strict units, bounded turn
-window and lock. app.go: separate credentials and lifecycle contexts.
+# Go 설계
 
-POST body is real purpose name+validated service-side path. Explicit proxy prefix
-mapping changes transport URLs, not the upstream purpose reference in JSON;
-state and cleanup retain the mapped transport identity. State0600 intent precedes
-mutation; Location validated/synced before JSON. Malformed/HTTP500 replies still
-preserve cleanup identity. Unknown v2 identity remains pending; no shared-name
-deletion or mutation retry. Legacy unique-name v1 keeps baseline/metadata limits.
+`cmd/smartlight-agl`: 시그널을 인식하는 CLI. `internal/smartlight/client.go`: 표준 라이브러리 HTTP, URI/origin/접두사/페이지 범위 제한, 레지스트리 및 GET 전용 재시도. `state.go`: 실제 purpose/사전 점검(preflight), 배타적 v1/v2 상태 관리, Location 우선 처리, 정확한 롤백.
+`navigation.go`: 소스 스냅샷/의미론적 재검증, 엄격한 단위 검증, 제한된 회전 윈도우 및 잠금. `app.go`: 분리된 자격 증명과 라이프사이클 컨텍스트.
 
-Cleanup checks saved service/prefix/purpose/non-overlap/available metadata,
-DELETEs exact URI then confirms absence. 404/410 may mean completed one-shot.
-Signals cannot skip bounded POST persistence or independent cleanup context;
-SIGKILL, power loss and unknown server completion remain explicit limits.
+POST 본문은 실제 `purpose` 이름과 검증된 서버 측 경로입니다. 명시적 프록시 접두사 매핑은 전송 URL만 변경하며 JSON 내부의 업스트림 `purpose` 참조는 변경하지 않습니다. 상태 파일과 정리는 매핑된 전송 식별자를 유지합니다. 0600 권한의 상태 의도(intent) 기록은 변경 요청보다 먼저 수행되며, JSON 직렬화 전에 Location을 검증 및 동기화합니다. 잘못된 형식이나 HTTP 500 응답에서도 정리 식별자를 유지합니다. 알 수 없는 v2 식별자는 pending 상태로 남기며, 공용 이름 기반 삭제나 변경 요청 재시도는 수행하지 않습니다. 레거시 고유 이름 기반 v1은 기존 기준선/메타데이터 제한을 유지합니다.
 
-CarPlay can ignore an individual POST failure after exact-URI cleanup succeeds,
-or archive a no-Location intent as ignored-post-*.json without guessing a DELETE.
-The evidence is retained, not falsely marked cleaned. Successful queue ownership
-and known-identity cleanup failure still block new requests and return exit 78.
-Manual trigger and standalone cleanup keep their stricter recovery semantics.
-Skipped/failed pulses share the hold cadence so polling cannot hammer POST.
-The optional boot-start.sh systemd unit uses RestartPreventExitStatus=78.
+정리(cleanup)는 저장된 service/prefix/purpose/비중복/가용 메타데이터를 확인한 뒤 정확한 URI에 `DELETE`를 보내고 부재 여부를 확인합니다. 404/410은 one-shot 완료를 의미할 수 있습니다. 시그널이 발생해도 유한 POST 영속화나 독립 cleanup context를 건너뛸 수 없습니다. SIGKILL, 전원 상실, 알 수 없는 서버 완료 상태는 명시적 한계로 남습니다.
 
-HTTP: no environment proxy/redirect/insecureTLS mode, body2MiB/header64KiB,
-GET transport at most3 attempts, no status or mutation retry. Registry/light/nav
-auth never inherit. Page links stay same-origin/resource, max100 and cycle check.
+CarPlay는 정확한 URI 정리가 성공한 뒤 개별 POST 실패를 무시하거나, 추측 `DELETE` 없이 Location 없는 의도를 `ignored-post-*.json`으로 보관할 수 있습니다. 증거는 보존되며 거짓으로 정리 완료 표시를 하지 않습니다. 큐 소유권 획득 성공 및 알려진 식별자의 정리 실패는 여전히 새 요청을 차단하고 종료 코드 78을 반환합니다. 수동 트리거와 독립 정리는 더 엄격한 복구 시맨틱을 유지합니다. 건너뛰거나 실패한 펄스는 `hold` 주기를 공유하므로 폴링이 POST를 남발하지 않습니다. 선택적 `boot-start.sh` systemd 유닛은 `RestartPreventExitStatus=78`을 사용합니다.
 
-Controller follows continuous semantic context+derived direction, not mutable
-element id. Repeat mode retains a successful request through follow/execute and
-ID refreshes while its exact queue identity remains present. The first eligible
-follow snapshot and first execute snapshot each start a 15-second request window.
-Once execute begins, it is the only stage that can issue requests for that turn.
-Hold sets the minimum completion-check/retry cadence. Confirmed service-side
-removal allows settling the old receipt and starting another request.
-One-shot reserves a single hold-bound pulse for execute.
+HTTP: 환경 프록시/리다이렉트/비안전 TLS 모드 없음, 본문 2 MiB/헤더 64 KiB 제한, GET 전송 최대 3회 시도, 상태 코드나 변경 요청 재시도 없음. 레지스트리/조명/내비게이션 인증은 절대 상속되지 않습니다. 페이지 링크는 동일 origin/리소스 유지, 최대 100페이지 및 순환 검사.
 
-Each stage deadline bounds completion checks and preflight. An expired window
-leaves an accepted request in the queue and navigation on its usual cadence.
-An in-flight POST finishes under its own timeout to preserve its Location.
-The pre-POST recheck also confirms the stage, so the next eligible snapshot
-opens the execute window when the stage changes during follow preflight.
-Recoverable snapshot changes wait at the normal polling cadence, with cancellable
-waits rather than a busy loop. Same-direction turns with no observable boundary
-share the window rather than inventing turn identity.
+컨트롤러는 가변 요소 ID가 아니라 연속된 의미론적 컨텍스트와 파생 방향을 추종합니다. 반복 모드는 정확한 큐 항목이 남아 있는 동안 `follow`/`execute` 및 ID 갱신을 거쳐도 성공한 요청을 유지합니다. 처음 적격인 `follow` 스냅샷과 처음 `execute` 스냅샷은 각각 15초 요청 윈도우를 시작합니다. 일단 `execute`가 시작되면 해당 회전에서 요청을 발행할 수 있는 유일한 단계가 됩니다. `hold`는 최소 완료 확인/재시도 주기를 설정합니다. 서비스 측 제거가 확인되면 이전 영수증을 정산하고 다음 요청을 시작할 수 있습니다. One-shot은 `execute` 단계용 단일 `hold` 제한 펄스 하나만 예약합니다.
 
-The pre-POST recheck reads context, maneuver, then context again. A stopped route,
-empty reference, changed context or changed maneuver reference skips that attempt;
-malformed or cross-origin references remain errors. A same-direction element ID
-refresh before this recheck is allowed, but a change during its reads is not.
+각 단계 마감 시간(deadline)은 완료 확인과 사전 점검을 제한합니다. 윈도우가 만료되면 수락된 요청은 큐에 남고 내비게이션은 일반 주기로 계속 동작합니다. 전송 중인 POST는 Location을 보존하기 위해 자체 타임아웃 내에서 완료됩니다. POST 전 재확인(pre-POST recheck)은 단계도 함께 확인하므로, `follow` 사전 점검 중 단계가 바뀌면 다음 적격 스냅샷이 `execute` 윈도우를 엽니다. 복구 가능한 스냅샷 변경은 바쁜 대기(busy loop) 대신 취소 가능한 대기를 사용해 일반 폴링 주기로 기다립니다. 관측 가능한 경계가 없는 동일 방향 연속 회전은 임의의 회전 ID를 만들어 내지 않고 윈도우를 공유합니다.
 
-The independent manual Python tool lives in python-trigger/ with its parsers,
-licenses, tests and package builder. Root launchers and CarPlay are Go-only;
-Go packages need none of the Python files. See go-migration.md for layout.
+POST 전 재확인은 context → maneuver → context 순서로 다시 읽습니다. 정지된 경로, 빈 참조, 변경된 context 또는 변경된 maneuver 참조는 해당 시도를 건너뜁니다. 잘못된 형식이나 교차 origin 참조는 여전히 오류로 처리됩니다. 이 재확인 이전의 동일 방향 요소 ID 갱신은 허용되지만, 읽기 도중 변경은 허용되지 않습니다.
 
-Speed adaptation is enabled by default but can be disabled with
-`--adaptive-follow=false`. A read-only VIWI tree discovers Displayspeed links on
-the configured origin, or an explicit speed URI bypasses discovery. Only the
-unambiguous velocityPrimary.currentValue is accepted, with response/configured
-units normalized to km/h. The distance uses the arithmetic mean of the last
-three consecutive valid reads. The average selects the default lead time of
-20 seconds through 90 km/h and 30 seconds above 90 km/h. Round the average down
-to a multiple of 10 km/h, then calculate `band speed / 3.6 * lead seconds`.
-`--follow-lead-time` scales both lead times by `value / 20`. The result is
-clamped to the configured limits within 50–2000 meters.
-A failed read or a gap at least as long as `--speed-max-age`
-resets the sample window. Until three samples are available, the threshold uses
-the fixed follow-distance. Reads are rate-limited and bounded by the speed budget
-and the caller's deadline.
-Speed credentials are independent of navigation and lighting credentials.
-The first accepted POST freezes the threshold from its final recheck. Polling
-and replacement preflight use the frozen sample through stage expiry and
-one-shot cleanup. Confirmed navigation boundaries resume speed sampling with an empty window.
-Speed fluctuations during skipped or failed attempts preserve the turn budget.
+독립 수동 Python 도구는 파서, 라이선스, 테스트 및 패키지 빌더와 함께 `python-trigger/`에 있습니다. 루트 런처와 CarPlay는 Go 전용이며 Go 패키지에는 Python 파일이 전혀 필요하지 않습니다. 구조는 `go-migration.md`를 참고하세요.
+
+차속 적응형 제어는 기본적으로 활성화되어 있으며 `--adaptive-follow=false`로 끌 수 있습니다. 읽기 전용 VIWI 트리는 설정된 origin에서 `Displayspeed` 링크를 탐색하며, 명시적 차속 URI가 있으면 탐색을 우회합니다. 모호하지 않은 `velocityPrimary.currentValue`만 허용하며, 응답/설정 단위는 km/h로 정규화합니다. 거리는 최근 3회 연속 유효 측정값의 산술 평균을 사용합니다. 평균값에 따라 90 km/h 이하에서는 기본 선행 시간 20초, 90 km/h 초과에서는 30초를 선택합니다. 평균을 10 km/h 배수로 내림한 뒤 `band speed / 3.6 * lead seconds`를 계산합니다. `--follow-lead-time`은 두 선행 시간을 모두 `value / 20` 비율로 스케일링합니다. 결과는 50–2000m 내의 설정 상하한으로 제한됩니다. 읽기 실패 또는 `--speed-max-age` 이상의 공백이 발생하면 샘플 윈도우를 초기화합니다. 3개 샘플이 모이기 전까지 임계값은 고정 `follow-distance`를 사용합니다. 읽기는 속도 제한을 받으며 차속 예산과 호출자 deadline의 제약을 받습니다. 차속 자격 증명은 내비게이션 및 조명 자격 증명과 독립적입니다. 처음 수락된 POST는 최종 재확인 시점의 임계값을 동결합니다. 폴링과 교체 사전 점검은 단계 만료 및 one-shot 정리까지 동결된 샘플을 사용합니다. 확인된 내비게이션 경계에서는 빈 윈도우로 차속 샘플링을 재개합니다. 건너뛰거나 실패한 시도 동안의 차속 변동은 해당 회전 예산을 유지합니다.
